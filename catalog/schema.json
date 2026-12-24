@@ -1,72 +1,21 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Dia Tune-ups Local Tweak Entry",
+  "title": "Dia Tune-ups Tweak Entry",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "id",
-    "name",
-    "tagline",
-    "description",
-    "author",
-    "version",
-    "date",
-    "abiVersion",
-    "format",
-    "tags",
-    "downloadUrl"
-  ],
+  "required": ["id", "name", "tagline", "description", "author", "version", "date", "tags", "downloadUrl"],
   "properties": {
-    "id": {
-      "type": "string",
-      "pattern": "^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$",
-      "description": "URL-safe slug matching the filename <id>.json"
-    },
-    "issue": {
-      "type": "integer",
-      "minimum": 1,
-      "description": "Optional editorial issue number (auto-assigned at build if omitted)"
-    },
-    "name": {
-      "type": "string",
-      "minLength": 2,
-      "maxLength": 64
-    },
-    "tagline": {
-      "type": "string",
-      "minLength": 8,
-      "maxLength": 140
-    },
-    "description": {
-      "type": "string",
-      "minLength": 20,
-      "maxLength": 2000
-    },
-    "author": {
-      "type": "string",
-      "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$",
-      "description": "GitHub username"
-    },
-    "authorUrl": {
-      "type": "string",
-      "pattern": "^https://"
-    },
-    "version": {
-      "type": "string",
-      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$"
-    },
-    "date": {
-      "type": "string",
-      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
-    },
-    "abiVersion": {
-      "type": "integer",
-      "minimum": 1
-    },
-    "format": {
-      "type": "string",
-      "enum": ["dll", "source", "zip", "cpp"]
-    },
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$" },
+    "issue": { "type": "integer", "minimum": 1 },
+    "name": { "type": "string", "minLength": 2, "maxLength": 64 },
+    "tagline": { "type": "string", "minLength": 8, "maxLength": 140 },
+    "description": { "type": "string", "minLength": 20, "maxLength": 2000 },
+    "author": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$" },
+    "authorUrl": { "type": "string", "pattern": "^https://" },
+    "version": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$" },
+    "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "abiVersion": { "type": "integer", "minimum": 1 },
+    "format": { "type": "string", "enum": ["dll", "source", "zip", "cpp"] },
     "tags": {
       "type": "array",
       "minItems": 1,
@@ -74,54 +23,19 @@
       "uniqueItems": true,
       "items": {
         "type": "string",
-        "enum": [
-          "stable",
-          "beta",
-          "experimental",
-          "deprecated",
-          "official",
-          "community",
-          "visual",
-          "productivity",
-          "sidebar",
-          "toolbar",
-          "window",
-          "developer",
-          "utility"
-        ]
+        "enum": ["stable", "beta", "experimental", "deprecated", "official", "community", "visual", "productivity", "sidebar", "toolbar", "window", "utility"]
       }
     },
-    "featured": {
-      "type": "boolean"
-    },
-    "downloadUrl": {
-      "type": "string",
-      "pattern": "^https://"
-    },
-    "sourceUrl": {
-      "type": "string",
-      "pattern": "^https://"
-    },
-    "previewImage": {
-      "type": "string",
-      "description": "Optional https:// screenshot URL or relative asset path"
-    },
-    "palette": {
-      "type": "string",
-      "enum": ["winter", "lavender", "warm", "sage", "rose", "paper"]
-    },
-    "patchKeys": {
-      "type": "array",
-      "items": { "type": "string", "minLength": 1, "maxLength": 64 }
-    },
-    "installNote": {
-      "type": "string",
-      "maxLength": 300
-    },
-    "requirements": {
-      "type": "string",
-      "maxLength": 240
-    },
+    "featured": { "type": "boolean" },
+    "downloadUrl": { "type": "string", "description": "https:// URL or relative downloads/<id>.zip path" },
+    "sourceFolder": { "type": "string", "description": "Optional tweaks/<Folder> path inside this branch to auto-package as downloads/<id>.zip" },
+    "sourceUrl": { "type": "string", "pattern": "^https://" },
+    "previewMedia": { "type": "string", "description": "Optional media/<id>.(png|jpg|jpeg|webp|gif|mp4|webm) or https:// URL" },
+    "previewImage": { "type": "string" },
+    "palette": { "type": "string", "enum": ["winter", "lavender", "warm", "sage", "rose", "paper"] },
+    "patchKeys": { "type": "array", "items": { "type": "string" } },
+    "installNote": { "type": "string", "maxLength": 300 },
+    "requirements": { "type": "string", "maxLength": 240 },
     "changelog": {
       "type": "array",
       "items": {

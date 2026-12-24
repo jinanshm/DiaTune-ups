@@ -2,34 +2,27 @@
   "id": "sidebar-library",
   "issue": 2,
   "name": "Sidebar Library",
-  "tagline": "Tasks, Easels, Media, Downloads, and Archive in a quiet sidebar drawer.",
-  "description": "Adds a modular Library drawer directly beside your current page (Ctrl+Shift+L) with five configurable sub-tweaks: the main Library drawer, recent downloads hover previews, dust dissolve animations when hiding or clearing items, a local recoverable Tasks list, and visual Easels boards with shapes, text, drawings, and images stored under %LOCALAPPDATA%\\DiaTweaks\\library.",
+  "tagline": "Tasks, visual boards, downloads, and saved tabs beside your page.",
+  "description": "Opens a quiet Library drawer next to whatever you're reading with Ctrl+Shift+L. Keep a simple local task list, sketch ideas on visual boards, glance at recent downloads, and browse your archived tabs in one calm place.",
   "author": "jinanshm",
   "authorUrl": "https://github.com/jinanshm",
   "version": "1.0.0",
   "date": "2026-12-24",
   "abiVersion": 1,
-  "format": "source",
+  "format": "zip",
   "tags": ["beta", "official", "sidebar", "productivity"],
   "featured": false,
-  "downloadUrl": "https://github.com/jinanshm/DiaTune-ups/tree/master/tweaks/SidebarLibrary",
-  "sourceUrl": "https://github.com/jinanshm/DiaTune-ups/tree/master/tweaks/SidebarLibrary",
-  "previewImage": "",
+  "sourceFolder": "tweaks/SidebarLibrary",
+  "downloadUrl": "downloads/sidebar-library.zip",
+  "sourceUrl": "https://github.com/jinanshm/DiaTune-ups/tree/gh-pages/tweaks/SidebarLibrary",
+  "previewMedia": "",
   "palette": "lavender",
-  "patchKeys": [
-    "sidebarLibrary",
-    "sidebarLibraryRecent",
-    "sidebarLibraryDust",
-    "tasks",
-    "easels"
-  ],
-  "installNote": "diatweaks local add tweaks\\SidebarLibrary",
-  "requirements": "Dia on Windows 11 · DiaTweaks ABI v1 · MSVC C++ Build Tools",
+  "installNote": "diatweaks local add path\\to\\sidebar-library.zip",
   "changelog": [
     {
       "version": "1.0.0",
       "date": "2026-12-24",
-      "notes": "Modular Windows port with Tasks, Easels, Media, Downloads, and Archive tabs plus optional dust dissolve effect."
+      "notes": "First release with Tasks, Easels, Media, Downloads, and Archive."
     }
   ]
 }

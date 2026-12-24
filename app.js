@@ -1,32 +1,33 @@
-/* Dia Tune-ups — Local Tweaks Store client (zero dependencies). */
+/* Dia Tune-ups — calm storefront client (no dependencies). */
 (() => {
   'use strict';
 
   const REPO_SLUG = 'jinanshm/DiaTune-ups';
   const STORE_BRANCH = 'gh-pages';
-  const STATUS_TAGS = ['stable', 'beta', 'experimental', 'deprecated'];
-  const ORIGIN_TAGS = ['official', 'community'];
-  const FILTER_ORDER = ['all', 'stable', 'experimental', 'beta', 'official', 'community', 'deprecated'];
+  const STATUS_FILTERS = ['all', 'stable', 'beta', 'experimental'];
+  const VIDEO_EXT_RE = /\.(mp4|webm)(\?|#|$)/i;
+  const ALLOWED_MEDIA_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm']);
+  const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+  const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
 
-  // Optional runtime hook so licensed fonts can be previewed without committing font files.
-  (function loadOptionalLicensedFonts() {
-    try {
-      const custom = localStorage.getItem('diatweaks-fonts-css');
-      if (custom && custom.startsWith('https://') && !document.getElementById('licensed-fonts-stylesheet')) {
-        const link = document.createElement('link');
-        link.id = 'licensed-fonts-stylesheet';
-        link.rel = 'stylesheet';
-        link.href = custom;
-        document.head.appendChild(link);
-      }
-    } catch (_) {}
-  })();
+  // Optional private stylesheet hook for licensed fonts (see fonts/README.md).
+  try {
+    const custom = localStorage.getItem('diatweaks-fonts-css');
+    if (custom && custom.startsWith('https://') && !document.getElementById('licensed-fonts-stylesheet')) {
+      const link = document.createElement('link');
+      link.id = 'licensed-fonts-stylesheet';
+      link.rel = 'stylesheet';
+      link.href = custom;
+      document.head.appendChild(link);
+    }
+  } catch (_) {}
 
   const state = {
-    catalog: { tweaks: [], latestIssue: 0, abiVersion: 1 },
+    tweaks: [],
     tag: 'all',
     query: '',
-    sort: 'featured',
+    uploadedFile: null,
+    uploadedObjectUrl: '',
   };
 
   function el(tag, attrs = {}, children = []) {
@@ -46,240 +47,105 @@
   }
 
   function safeUrl(url) {
-    if (typeof url !== 'string') return '#';
+    if (typeof url !== 'string' || !url) return '#';
     if (url.startsWith('https://')) return url;
-    if (url.startsWith('assets/') && !url.includes('..')) return url;
+    if ((url.startsWith('downloads/') || url.startsWith('media/')) && !url.includes('..') && !url.includes('\\')) {
+      return url;
+    }
     return '#';
   }
 
-  function padIssue(n) {
-    return String(n || 0).padStart(3, '0');
+  function statusLabel(tags = []) {
+    for (const s of ['stable', 'beta', 'experimental', 'deprecated']) {
+      if (tags.includes(s)) return s.charAt(0).toUpperCase() + s.slice(1);
+    }
+    return 'Community';
   }
 
-  function formatDateShort(iso) {
+  function formatDate(iso) {
     if (!iso) return '';
     const d = new Date(`${iso}T12:00:00Z`);
     if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).toUpperCase();
+    return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
   }
 
-  function buildChips(tags = [], limit = 4) {
-    const ordered = [...tags].sort((a, b) => {
-      const rank = (t) => (STATUS_TAGS.includes(t) ? 0 : ORIGIN_TAGS.includes(t) ? 1 : 2);
-      return rank(a) - rank(b);
-    });
-    const row = el('div', { className: 'chip-row' });
-    ordered.slice(0, limit).forEach((t) => {
-      row.appendChild(el('span', { className: `chip chip--${t}`, textContent: t }));
-    });
-    return row;
+  function slugify(text) {
+    return String(text || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48);
   }
 
-  function buildPreviewPlate(tweak, isHero = false) {
-    if (tweak.previewImage) {
-      const src = safeUrl(tweak.previewImage);
-      if (src !== '#') {
-        return el('img', { src, alt: `${tweak.name} preview`, loading: isHero ? 'eager' : 'lazy' });
+  function buildMediaElement(tweak, interactiveVideo = false) {
+    const media = tweak.previewMedia || tweak.previewImage || '';
+    const src = safeUrl(media);
+    if (src !== '#') {
+      if (VIDEO_EXT_RE.test(media)) {
+        return el('video', {
+          src,
+          muted: true,
+          loop: true,
+          playsinline: true,
+          autoplay: true,
+          controls: interactiveVideo,
+          preload: 'metadata',
+          'aria-label': `${tweak.name} preview video`,
+        });
       }
-    }
-
-    const palette = tweak.palette || 'paper';
-    const plate = el('div', { className: `plate plate--${palette}`, 'aria-hidden': 'true' });
-
-    if (palette === 'winter') {
-      const dots = [
-        [12, 16, 4], [24, 34, 3], [82, 18, 5], [72, 40, 3], [90, 62, 4],
-        [18, 72, 3], [46, 12, 3], [60, 24, 2], [32, 82, 4], [78, 82, 3],
-      ];
-      dots.forEach(([lx, ly, s]) => {
-        plate.appendChild(el('span', {
-          className: 'snow-dot',
-          style: `left:${lx}%;top:${ly}%;width:${s}px;height:${s}px;`,
-        }));
+      return el('img', {
+        src,
+        alt: `${tweak.name} preview`,
+        loading: interactiveVideo ? 'eager' : 'lazy',
       });
-      if (isHero) {
-        plate.appendChild(el('div', { className: 'proof-chrome' }, [
-          el('span', { textContent: `DIA · ${tweak.id.toUpperCase()}` }),
-          el('span', { textContent: `V${tweak.version}` }),
-        ]));
-      }
-      plate.appendChild(el('div', { className: 'mini-window' }, [
-        el('div', { className: 'mini-snow-cap' }),
-        el('div', { className: 'mini-dots' }, [el('span'), el('span'), el('span')]),
-        el('div', { className: 'mini-bar mid' }),
-        el('div', { className: 'mini-bar short' }),
-        el('div', { className: 'mini-bar accent' }),
-      ]));
-      return plate;
     }
 
-    if (palette === 'lavender') {
-      plate.appendChild(el('div', { className: 'mini-window' }, [
-        el('div', { className: 'mini-dots' }, [el('span'), el('span'), el('span')]),
-        el('div', { className: 'mini-split' }, [
-          el('div', { className: 'mini-sidebar' }, [
-            el('div', { className: 'mini-pill' }),
-            el('div', { className: 'mini-pill alt' }),
-            el('div', { className: 'mini-pill plain' }),
-            el('div', { className: 'mini-pill plain' }),
-          ]),
-          el('div', { className: 'mini-canvas' }, [
-            el('div', { className: 'mini-bar mid' }),
-            el('div', { className: 'mini-bar short' }),
-            el('div', { className: 'mini-bar accent' }),
-          ]),
-        ]),
-      ]));
-      return plate;
-    }
-
-    plate.appendChild(el('div', { className: 'mini-window' }, [
-      el('div', { className: 'mini-dots' }, [el('span'), el('span'), el('span')]),
-      el('div', { className: 'mini-bar' }),
-      el('div', { className: 'mini-bar mid' }),
-      el('div', { className: 'mini-bar short' }),
-      el('div', { className: 'mini-bar accent' }),
-    ]));
-    return plate;
+    // Calm unmarked wash when no screenshot or video has been uploaded yet.
+    const palette = tweak.palette || 'paper';
+    const initial = (tweak.name || 'D').trim().charAt(0).toUpperCase();
+    return el('div', { className: `cover-wash cover-wash--${palette}`, 'aria-hidden': 'true' }, [
+      el('span', { className: 'cover-wash-letter', textContent: initial }),
+    ]);
   }
 
-  function renderHeroSpotlight() {
-    const mount = document.getElementById('hero-spotlight');
-    const featured = state.catalog.tweaks.find((t) => t.featured) || state.catalog.tweaks[0];
-    mount.innerHTML = '';
-    if (!featured) {
-      mount.appendChild(el('div', { className: 'proof-copy' }, [
-        el('p', { className: 'meta-label', textContent: 'EMPTY ISSUE' }),
-        el('h2', { className: 'proof-title', textContent: 'First local tweak coming soon.' }),
-        el('p', { className: 'proof-desc', textContent: 'Open a pull request adding catalog/tweaks/<id>.json to publish the first entry.' }),
-      ]));
-      return;
-    }
-
-    const art = el('div', { className: 'proof-art' }, [buildPreviewPlate(featured, true)]);
-    const copy = el('div', { className: 'proof-copy' }, [
-      el('div', {}, [
-        el('p', { className: 'meta-label', textContent: `FEATURED · NO. ${padIssue(featured.issue)} · V${featured.version}` }),
-        el('h2', { className: 'proof-title', textContent: featured.name }),
-        buildChips(featured.tags, 3),
-        el('p', { className: 'proof-desc', style: 'margin-top:14px;', textContent: featured.tagline }),
-      ]),
-      el('div', { className: 'proof-footer' }, [
-        el('button', {
-          type: 'button',
-          className: 'btn-action btn-compact',
-          textContent: 'Read release note',
-          onClick: () => openDetail(featured.id),
-        }),
-        el('a', {
-          className: 'btn-quiet btn-compact',
-          href: safeUrl(featured.downloadUrl),
-          target: '_blank',
-          rel: 'noopener',
-          textContent: 'Download',
-        }),
-      ]),
-    ]);
-    mount.appendChild(art);
-    mount.appendChild(copy);
-  }
-
-  function renderFeaturedBand() {
-    const band = document.getElementById('featured-band');
-    const panel = document.getElementById('featured-panel');
-    const heroTweak = state.catalog.tweaks.find((t) => t.featured) || state.catalog.tweaks[0];
-    const secondary = state.catalog.tweaks.find((t) => t.id !== (heroTweak && heroTweak.id));
-    if (!secondary) {
-      band.hidden = true;
-      return;
-    }
-    band.hidden = false;
-    panel.innerHTML = '';
-
-    const left = el('div', {}, [
-      buildChips(secondary.tags, 3),
-      el('h2', { className: 'feature-title', textContent: secondary.name }),
-      el('p', { className: 'feature-desc', textContent: secondary.tagline }),
-      el('div', { className: 'proof-footer' }, [
-        el('button', {
-          type: 'button',
-          className: 'btn-action btn-compact',
-          textContent: 'Inspect tweak',
-          onClick: () => openDetail(secondary.id),
-        }),
-        el('span', {
-          className: 'mono-label',
-          textContent: `${secondary.format} · ABI V${secondary.abiVersion} · @${secondary.author}`,
-        }),
-      ]),
-    ]);
-
-    const right = el('div', { className: 'feature-art-card' }, [
-      el('div', { className: 'card-preview', style: 'margin-top:0;height:220px;' }, [buildPreviewPlate(secondary, false)]),
-    ]);
-
-    panel.appendChild(left);
-    panel.appendChild(right);
-  }
-
-  function renderTagStrip() {
+  function renderTabs() {
     const strip = document.getElementById('tag-strip');
     strip.innerHTML = '';
-    const counts = { all: state.catalog.tweaks.length };
-    state.catalog.tweaks.forEach((t) => {
-      (t.tags || []).forEach((tag) => {
-        counts[tag] = (counts[tag] || 0) + 1;
-      });
-    });
-
-    const tags = FILTER_ORDER.filter((tag) => tag === 'all' || counts[tag]);
-    tags.forEach((tag) => {
+    STATUS_FILTERS.forEach((tag) => {
+      const label = tag === 'all' ? 'All' : tag.charAt(0).toUpperCase() + tag.slice(1);
       const btn = el('button', {
         type: 'button',
         className: `tag-tab${state.tag === tag ? ' is-active' : ''}`,
         'aria-pressed': state.tag === tag ? 'true' : 'false',
+        textContent: label,
         onClick: () => {
           state.tag = tag;
-          renderTagStrip();
+          renderTabs();
           renderGrid();
         },
-      }, [
-        el('span', { textContent: tag }),
-        el('span', { className: 'tag-count', textContent: String(counts[tag] || 0) }),
-      ]);
+      });
       strip.appendChild(btn);
     });
   }
 
-  function getFilteredTweaks() {
+  function filteredTweaks() {
     const q = state.query.trim().toLowerCase();
-    const list = state.catalog.tweaks.filter((t) => {
+    return state.tweaks.filter((t) => {
       if (state.tag !== 'all' && !(t.tags || []).includes(state.tag)) return false;
       if (!q) return true;
-      const hay = [t.name, t.id, t.tagline, t.description, t.author, ...(t.tags || []), ...(t.patchKeys || [])]
+      return [t.name, t.tagline, t.description, t.author, ...(t.tags || [])]
         .join(' ')
-        .toLowerCase();
-      return hay.includes(q);
+        .toLowerCase()
+        .includes(q);
     });
-
-    list.sort((a, b) => {
-      if (state.sort === 'name') return a.name.localeCompare(b.name);
-      if (state.sort === 'issue') return (b.issue || 0) - (a.issue || 0);
-      if (state.sort === 'newest') return (b.date || '').localeCompare(a.date || '') || (b.issue || 0) - (a.issue || 0);
-      return Number(Boolean(b.featured)) - Number(Boolean(a.featured)) || (b.date || '').localeCompare(a.date || '');
-    });
-    return list;
   }
 
   function renderGrid() {
     const grid = document.getElementById('catalog-grid');
     const empty = document.getElementById('empty-state');
-    const countEl = document.getElementById('catalog-count');
-    const items = getFilteredTweaks();
+    const items = filteredTweaks();
 
     grid.innerHTML = '';
-    countEl.textContent = `${items.length} ${items.length === 1 ? 'ENTRY' : 'ENTRIES'} · ABI V${state.catalog.abiVersion || 1}`;
-
     if (items.length === 0) {
       grid.hidden = true;
       empty.hidden = false;
@@ -289,11 +155,13 @@
     empty.hidden = true;
 
     items.forEach((tweak) => {
+      const dlHref = safeUrl(tweak.downloadUrl);
+      const isLocalZip = dlHref.startsWith('downloads/');
       const card = el('article', {
         className: 'tweak-card',
         tabindex: '0',
         role: 'button',
-        'aria-label': `Open release note for ${tweak.name}`,
+        'aria-label': tweak.name,
         onClick: (e) => {
           if (e.target.closest('a')) return;
           openDetail(tweak.id);
@@ -305,62 +173,41 @@
           }
         },
       }, [
-        el('div', { className: 'card-meta' }, [
-          el('span', { textContent: `NO. ${padIssue(tweak.issue)} · ${formatDateShort(tweak.date)}` }),
-          el('span', { textContent: `V${tweak.version}` }),
-        ]),
-        el('h3', { className: 'card-title', textContent: tweak.name }),
-        el('p', { className: 'card-tagline', textContent: tweak.tagline }),
-        buildChips(tweak.tags, 3),
-        el('div', { className: 'card-preview' }, [buildPreviewPlate(tweak, false)]),
-        el('div', { className: 'card-footer' }, [
-          el('span', { className: 'card-author', textContent: `@${tweak.author} · ${tweak.format}` }),
-          el('a', {
-            className: 'card-dl',
-            href: safeUrl(tweak.downloadUrl),
-            target: '_blank',
-            rel: 'noopener',
-            textContent: 'Download →',
-          }),
+        el('div', { className: 'card-media' }, [buildMediaElement(tweak, false)]),
+        el('div', { className: 'card-body' }, [
+          el('span', { className: 'card-status', textContent: statusLabel(tweak.tags) }),
+          el('h3', { className: 'card-title', textContent: tweak.name }),
+          el('p', { className: 'card-tagline', textContent: tweak.tagline }),
+          el('div', { className: 'card-footer' }, [
+            el('span', { className: 'card-author', textContent: `By ${tweak.author}` }),
+            el('a', {
+              className: 'card-dl',
+              href: dlHref,
+              download: isLocalZip ? '' : undefined,
+              target: isLocalZip ? undefined : '_blank',
+              rel: isLocalZip ? undefined : 'noopener',
+              textContent: 'Download',
+            }),
+          ]),
         ]),
       ]);
       grid.appendChild(card);
     });
-
-    // Editorial placeholder cover keeps the 3-column spread balanced.
-    if (state.tag === 'all' && !state.query.trim()) {
-      const nextIssue = padIssue((state.catalog.latestIssue || items.length) + 1);
-      grid.appendChild(el('button', {
-        type: 'button',
-        className: 'submit-card',
-        onClick: () => openSubmit(),
-      }, [
-        el('div', {}, [
-          el('span', { className: 'meta-label', textContent: `NO. ${nextIssue} · OPEN SLOT` }),
-          el('h3', { className: 'submit-card-title', textContent: 'Submit the next local tweak.' }),
-          el('p', {
-            className: 'submit-card-copy',
-            textContent: 'Add a JSON card via pull request. Maintainer entries auto-merge; community entries notify for review.',
-          }),
-        ]),
-        el('span', { className: 'submit-card-cta', textContent: 'Open submission builder →' }),
-      ]));
-    }
   }
 
   function openDetail(id) {
-    const tweak = state.catalog.tweaks.find((t) => t.id === id);
+    const tweak = state.tweaks.find((t) => t.id === id);
     if (!tweak) return;
 
-    const modal = document.getElementById('detail-modal');
-    const body = document.getElementById('detail-body');
-    document.getElementById('detail-issue').textContent =
-      `ISSUE NO. ${padIssue(tweak.issue)} · ${formatDateShort(tweak.date)} · V${tweak.version}`;
+    const dlHref = safeUrl(tweak.downloadUrl);
+    const isLocalZip = dlHref.startsWith('downloads/');
+    document.getElementById('detail-meta').textContent =
+      `${statusLabel(tweak.tags)} · ${tweak.version} · ${formatDate(tweak.date)}`;
 
-    const installCmd = tweak.installNote || `diatweaks local add ${tweak.id}`;
+    const installCmd = tweak.installNote || `diatweaks local add ${tweak.id}.zip`;
     const copyBtn = el('button', {
       type: 'button',
-      className: 'btn-quiet btn-compact',
+      className: 'btn-link',
       textContent: 'Copy',
       onClick: () => {
         navigator.clipboard?.writeText(installCmd).then(() => {
@@ -370,63 +217,14 @@
       },
     });
 
-    const specs = el('div', { className: 'detail-specs' }, [
-      el('div', {}, [el('span', { className: 'mono-label', textContent: 'Author' }), el('span', { className: 'spec-val', textContent: `@${tweak.author}` })]),
-      el('div', {}, [el('span', { className: 'mono-label', textContent: 'Format' }), el('span', { className: 'spec-val', textContent: tweak.format.toUpperCase() })]),
-      el('div', {}, [el('span', { className: 'mono-label', textContent: 'ABI' }), el('span', { className: 'spec-val', textContent: `v${tweak.abiVersion}` })]),
-      el('div', {}, [el('span', { className: 'mono-label', textContent: 'Version' }), el('span', { className: 'spec-val', textContent: tweak.version })]),
-    ]);
-
-    const content = el('div', { className: 'detail-content' }, [
-      buildChips(tweak.tags, 6),
-      el('h2', { className: 'detail-title', id: 'detail-title', textContent: tweak.name }),
-      el('p', { className: 'detail-tagline', textContent: tweak.tagline }),
-      el('div', { className: 'detail-preview' }, [buildPreviewPlate(tweak, false)]),
-      el('p', { className: 'detail-description', textContent: tweak.description }),
-      specs,
-      el('p', { className: 'mono-label', style: 'margin:0 0 8px;', textContent: 'Install' }),
-      el('div', { className: 'install-box' }, [
-        el('code', { textContent: installCmd }),
-        copyBtn,
-      ]),
-    ]);
-
-    if (tweak.requirements) {
-      content.appendChild(el('p', {
-        className: 'mono-label',
-        style: 'margin:0 0 18px;text-transform:none;letter-spacing:0.01em;',
-        textContent: `Requirements: ${tweak.requirements}`,
-      }));
-    }
-
-    if (Array.isArray(tweak.patchKeys) && tweak.patchKeys.length > 0) {
-      content.appendChild(el('p', {
-        className: 'mono-label',
-        style: 'margin:0 0 18px;text-transform:none;letter-spacing:0.01em;',
-        textContent: `Patch keys: ${tweak.patchKeys.join(', ')}`,
-      }));
-    }
-
-    if (Array.isArray(tweak.changelog) && tweak.changelog.length > 0) {
-      content.appendChild(el('p', { className: 'mono-label', style: 'margin:0;', textContent: 'Release notes' }));
-      const ul = el('ul', { className: 'changelog-list' });
-      tweak.changelog.forEach((c) => {
-        ul.appendChild(el('li', {}, [
-          el('strong', { textContent: `v${c.version} ` }),
-          el('span', { className: 'mono-label', textContent: `(${c.date}) — ` }),
-          el('span', { textContent: c.notes }),
-        ]));
-      });
-      content.appendChild(ul);
-    }
-
     const actions = el('div', { className: 'detail-actions' }, [
       el('a', {
         className: 'btn-action',
-        href: safeUrl(tweak.downloadUrl),
-        target: '_blank',
-        rel: 'noopener',
-        textContent: 'Download tweak',
+        href: dlHref,
+        download: isLocalZip ? '' : undefined,
+        target: isLocalZip ? undefined : '_blank',
+        rel: isLocalZip ? undefined : 'noopener',
+        textContent: 'Download',
       }),
     ]);
     if (tweak.sourceUrl) {
@@ -435,81 +233,158 @@
         href: safeUrl(tweak.sourceUrl),
         target: '_blank',
         rel: 'noopener',
-        textContent: 'View source',
+        textContent: 'View files',
       }));
     }
-    content.appendChild(actions);
 
+    const content = el('div', { className: 'detail-content' }, [
+      el('div', { className: 'detail-media' }, [buildMediaElement(tweak, true)]),
+      el('span', { className: 'card-status', textContent: `By ${tweak.author}` }),
+      el('h2', { className: 'detail-title', id: 'detail-title', textContent: tweak.name }),
+      el('p', { className: 'detail-tagline', textContent: tweak.tagline }),
+      el('p', { className: 'detail-description', textContent: tweak.description }),
+      actions,
+      el('details', { className: 'subtle-details' }, [
+        el('summary', { textContent: 'How to install' }),
+        el('div', { className: 'install-box' }, [
+          el('code', { textContent: installCmd }),
+          copyBtn,
+        ]),
+      ]),
+    ]);
+
+    const body = document.getElementById('detail-body');
     body.innerHTML = '';
     body.appendChild(content);
-    modal.hidden = false;
+    document.getElementById('detail-modal').hidden = false;
     document.body.style.overflow = 'hidden';
     history.replaceState(null, '', `#tweak/${encodeURIComponent(tweak.id)}`);
     document.getElementById('detail-close').focus();
   }
 
-  function closeModal(modalId, clearHash = false) {
-    document.getElementById(modalId).hidden = true;
+  function closeModal(id, clearHash = false) {
+    document.getElementById(id).hidden = true;
     document.body.style.overflow = '';
     if (clearHash && location.hash.startsWith('#tweak/')) {
-      history.replaceState(null, '', '#catalog');
+      history.replaceState(null, '', '#tweaks');
     }
   }
 
-  function buildSubmissionPayload() {
-    const form = document.getElementById('submit-form');
-    const fd = new FormData(form);
-    const id = String(fd.get('id') || 'my-tweak').trim().toLowerCase();
-    const author = String(fd.get('author') || 'your-handle').trim();
-    const tags = [...document.querySelectorAll('#submit-tags input:checked')].map((i) => i.value);
+  function clearUploadedMedia() {
+    if (state.uploadedObjectUrl) {
+      URL.revokeObjectURL(state.uploadedObjectUrl);
+      state.uploadedObjectUrl = '';
+    }
+    state.uploadedFile = null;
+    document.getElementById('media-file-input').value = '';
+    document.getElementById('media-preview-stage').innerHTML = '';
+    document.getElementById('media-preview-wrap').hidden = true;
+    document.getElementById('media-placeholder').hidden = false;
+    document.getElementById('download-media-btn').hidden = true;
+    document.getElementById('media-error').hidden = true;
+    refreshSubmission();
+  }
+
+  function handleSelectedMedia(file) {
+    const errEl = document.getElementById('media-error');
+    errEl.hidden = true;
+    if (!file) return;
+
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    if (!ALLOWED_MEDIA_EXTS.has(ext)) {
+      errEl.textContent = 'Please choose a PNG, JPG, WebP, GIF, MP4, or WebM file.';
+      errEl.hidden = false;
+      return;
+    }
+
+    const isVideo = ext === 'mp4' || ext === 'webm';
+    const maxBytes = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
+    if (file.size > maxBytes) {
+      errEl.textContent = `That file is too large (${(file.size / 1048576).toFixed(1)} MB). Limit is ${maxBytes / 1048576} MB.`;
+      errEl.hidden = false;
+      return;
+    }
+
+    if (state.uploadedObjectUrl) URL.revokeObjectURL(state.uploadedObjectUrl);
+    state.uploadedFile = file;
+    state.uploadedObjectUrl = URL.createObjectURL(file);
+
+    const stage = document.getElementById('media-preview-stage');
+    stage.innerHTML = '';
+    stage.appendChild(
+      isVideo
+        ? el('video', { src: state.uploadedObjectUrl, controls: true, muted: true, loop: true, playsinline: true })
+        : el('img', { src: state.uploadedObjectUrl, alt: 'Preview' })
+    );
+    document.getElementById('media-file-info').textContent =
+      `${file.name} · ${(file.size / 1048576).toFixed(2)} MB`;
+    document.getElementById('media-placeholder').hidden = true;
+    document.getElementById('media-preview-wrap').hidden = false;
+    document.getElementById('download-media-btn').hidden = false;
+    refreshSubmission();
+  }
+
+  function buildSubmission() {
+    const fd = new FormData(document.getElementById('submit-form'));
+    const name = String(fd.get('name') || '').trim();
+    const id = slugify(name) || 'my-tweak';
+    const author = String(fd.get('author') || 'yourname').trim();
+    const status = String(fd.get('status') || 'experimental');
+    const version = String(fd.get('version') || '1.0.0').trim();
+    const tagline = String(fd.get('tagline') || '').trim();
+    const description = String(fd.get('description') || '').trim();
+    const downloadUrl = String(fd.get('downloadUrl') || '').trim();
+    const sourceUrl = String(fd.get('sourceUrl') || '').trim();
+    const previewUrl = String(fd.get('previewUrl') || '').trim();
     const today = new Date().toISOString().slice(0, 10);
+
+    let previewMedia = '';
+    let mediaFileName = '';
+    if (state.uploadedFile) {
+      const ext = (state.uploadedFile.name.split('.').pop() || 'png').toLowerCase();
+      mediaFileName = `${id}.${ext}`;
+      previewMedia = `media/${mediaFileName}`;
+    } else if (previewUrl.startsWith('https://')) {
+      previewMedia = previewUrl;
+    }
 
     const payload = {
       id,
-      name: String(fd.get('name') || 'My Tweak').trim(),
-      tagline: String(fd.get('tagline') || '').trim(),
-      description: String(fd.get('description') || '').trim(),
+      name: name || 'My Tweak',
+      tagline,
+      description,
       author,
       authorUrl: `https://github.com/${author}`,
-      version: String(fd.get('version') || '1.0.0').trim(),
+      version,
       date: today,
       abiVersion: 1,
-      format: String(fd.get('format') || 'zip'),
-      tags: tags.slice(0, 6),
+      format: 'zip',
+      tags: [status, 'community'],
       featured: false,
-      downloadUrl: String(fd.get('downloadUrl') || '').trim(),
-      sourceUrl: String(fd.get('sourceUrl') || '').trim(),
-      previewImage: '',
-      palette: String(fd.get('palette') || 'paper'),
-      installNote: String(fd.get('installNote') || `diatweaks local add path\\to\\${id}.zip`).trim(),
-      requirements: 'Dia on Windows 11 · DiaTweaks ABI v1',
-      changelog: [{ version: String(fd.get('version') || '1.0.0').trim(), date: today, notes: 'Initial submission.' }],
+      downloadUrl,
+      ...(sourceUrl ? { sourceUrl } : {}),
+      previewMedia,
+      palette: 'paper',
+      installNote: `diatweaks local add path\\to\\${id}.zip`,
+      changelog: [{ version, date: today, notes: 'Initial release.' }],
     };
 
-    const issues = [];
-    if (!/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/.test(payload.id)) issues.push('invalid slug');
-    if (payload.tagline.length < 8) issues.push('tagline too short');
-    if (payload.description.length < 20) issues.push('description >= 20 chars');
-    if (!payload.downloadUrl.startsWith('https://')) issues.push('downloadUrl must be https://');
-    if (!payload.tags.some((t) => STATUS_TAGS.includes(t))) issues.push('pick a status tag');
-
-    return { payload, issues };
+    return { payload, mediaFileName };
   }
 
-  function refreshSubmissionPreview() {
-    const { payload, issues } = buildSubmissionPayload();
-    const json = JSON.stringify(payload, null, 2);
-    document.getElementById('generated-path').textContent = `catalog/tweaks/${payload.id || 'my-tweak'}.json`;
-    document.getElementById('generated-json').textContent = json;
-    const status = document.getElementById('submit-status');
-    status.textContent = issues.length ? `CHECK: ${issues[0]}` : 'READY FOR PR';
-    status.style.color = issues.length ? '#9c3675' : '#2d6a3e';
-    const prLink = document.getElementById('open-pr-link');
-    prLink.href = `https://github.com/${REPO_SLUG}/new/${STORE_BRANCH}?filename=${encodeURIComponent(`catalog/tweaks/${payload.id || 'my-tweak'}.json`)}`;
+  function refreshSubmission() {
+    const { payload, mediaFileName } = buildSubmission();
+    document.getElementById('generated-json').textContent = JSON.stringify(payload, null, 2);
+    const note = document.getElementById('submit-note');
+    note.textContent = mediaFileName
+      ? `Save both files, then upload them to GitHub: your entry file (${payload.id}.json) into catalog/tweaks/ and your preview (${mediaFileName}) into media/.`
+      : `Save your entry file (${payload.id}.json) and upload it to catalog/tweaks/ on GitHub to open a submission.`;
+    document.getElementById('open-pr-link').href =
+      `https://github.com/${REPO_SLUG}/upload/${STORE_BRANCH}/catalog/tweaks`;
   }
 
   function openSubmit() {
-    refreshSubmissionPreview();
+    refreshSubmission();
     document.getElementById('submit-modal').hidden = false;
     document.body.style.overflow = 'hidden';
     document.getElementById('submit-close').focus();
@@ -520,19 +395,15 @@
       state.query = e.target.value;
       renderGrid();
     });
-    document.getElementById('sort-select').addEventListener('change', (e) => {
-      state.sort = e.target.value;
-      renderGrid();
-    });
     document.getElementById('reset-filters').addEventListener('click', () => {
       state.tag = 'all';
       state.query = '';
       document.getElementById('search-input').value = '';
-      renderTagStrip();
+      renderTabs();
       renderGrid();
     });
 
-    ['open-submit-top', 'open-submit-hero', 'open-submit-postcard'].forEach((id) => {
+    ['open-submit-top', 'open-submit-postcard', 'open-submit-footer'].forEach((id) => {
       document.getElementById(id).addEventListener('click', openSubmit);
     });
     document.getElementById('detail-close').addEventListener('click', () => closeModal('detail-modal', true));
@@ -554,62 +425,83 @@
     document.querySelectorAll('[data-quick-tag]').forEach((link) => {
       link.addEventListener('click', () => {
         state.tag = link.getAttribute('data-quick-tag') || 'all';
-        renderTagStrip();
+        renderTabs();
         renderGrid();
       });
     });
 
-    document.getElementById('submit-form').addEventListener('input', refreshSubmissionPreview);
-    document.getElementById('submit-form').addEventListener('change', refreshSubmissionPreview);
-
-    document.getElementById('copy-json-btn').addEventListener('click', () => {
-      const btn = document.getElementById('copy-json-btn');
-      const text = document.getElementById('generated-json').textContent;
-      navigator.clipboard?.writeText(text).then(() => {
-        btn.textContent = 'Copied JSON';
-        setTimeout(() => { btn.textContent = 'Copy JSON'; }, 1500);
-      });
+    const dropzone = document.getElementById('media-dropzone');
+    const fileInput = document.getElementById('media-file-input');
+    dropzone.addEventListener('click', (e) => {
+      if (e.target.closest('#media-remove-btn')) return;
+      fileInput.click();
+    });
+    dropzone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        fileInput.click();
+      }
+    });
+    fileInput.addEventListener('change', (e) => handleSelectedMedia(e.target.files?.[0]));
+    dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      dropzone.classList.add('is-dragover');
+    });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-dragover'));
+    dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dropzone.classList.remove('is-dragover');
+      handleSelectedMedia(e.dataTransfer?.files?.[0]);
+    });
+    document.getElementById('media-remove-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      clearUploadedMedia();
     });
 
+    document.getElementById('submit-form').addEventListener('input', refreshSubmission);
+    document.getElementById('submit-form').addEventListener('change', refreshSubmission);
+
     document.getElementById('download-json-btn').addEventListener('click', () => {
-      const { payload } = buildSubmissionPayload();
+      const { payload } = buildSubmission();
       const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${payload.id || 'my-tweak'}.json`;
+      const a = el('a', { href: url, download: `${payload.id}.json` });
       document.body.appendChild(a);
       a.click();
       a.remove();
       URL.revokeObjectURL(url);
     });
+
+    document.getElementById('download-media-btn').addEventListener('click', () => {
+      if (!state.uploadedFile || !state.uploadedObjectUrl) return;
+      const { mediaFileName } = buildSubmission();
+      const a = el('a', { href: state.uploadedObjectUrl, download: mediaFileName || state.uploadedFile.name });
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    });
   }
 
   async function init() {
     document.getElementById('today-label').textContent = new Date()
-      .toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })
-      .toUpperCase();
-
+      .toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
     wireEvents();
 
     try {
       const resp = await fetch('catalog/index.json', { cache: 'no-store' });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      state.catalog = await resp.json();
+      const data = await resp.json();
+      state.tweaks = Array.isArray(data.tweaks) ? data.tweaks : [];
     } catch (err) {
-      console.error('Failed to load catalog/index.json:', err);
-      state.catalog = { tweaks: [], latestIssue: 0, abiVersion: 1 };
+      console.error('Failed to load catalog:', err);
+      state.tweaks = [];
     }
 
-    document.getElementById('issue-label').textContent = `ISSUE NO. ${padIssue(state.catalog.latestIssue || state.catalog.tweaks.length)}`;
-    renderHeroSpotlight();
-    renderFeaturedBand();
-    renderTagStrip();
+    renderTabs();
     renderGrid();
 
     if (location.hash.startsWith('#tweak/')) {
-      const id = decodeURIComponent(location.hash.slice('#tweak/'.length));
-      openDetail(id);
+      openDetail(decodeURIComponent(location.hash.slice('#tweak/'.length)));
     }
   }
 

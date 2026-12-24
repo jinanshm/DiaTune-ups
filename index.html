@@ -3,169 +3,90 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Dia Tune-ups — Local Tweaks Store</title>
-  <meta name="description" content="A printed-magazine style registry of local native tweaks for Dia on Windows 11." />
+  <title>Dia Tune-ups — Tweaks</title>
+  <meta name="description" content="A curated collection of add-ons for Dia on Windows." />
   <link rel="stylesheet" href="styles.css" />
   <!-- LICENSED_FONTS_SLOT -->
-  <!--
-    Licensed web fonts (ABC Oracle, ABC Oracle Triple, Exposure VAR,
-    Exposure Variable, ABC Favorit Mono, Quadrant Text Mono) are intentionally
-    not committed to this repository. See fonts/README.md to attach a
-    private stylesheet URL at deploy time via FONTS_CSS_URL or locally via
-    localStorage.setItem('diatweaks-fonts-css', 'https://...').
-  -->
 </head>
 <body>
-  <a class="skip-link" href="#catalog">Skip to catalog</a>
-
   <header class="masthead-bar">
     <div class="masthead-inner">
       <div class="utility-left">
-        <span class="meta-label" id="today-label">DECEMBER 24, 2026</span>
-        <span class="utility-sep" aria-hidden="true">·</span>
-        <span class="meta-label">WINDOWS 11</span>
+        <span class="meta-text" id="today-label">December 24, 2026</span>
       </div>
 
-      <a class="masthead-center" href="#top" aria-label="Dia Tune-ups Local Tweaks Store home">
-        <span class="masthead-wordmark">Dia Tune-ups</span>
-        <span class="masthead-kicker">Local Tweaks &nbsp;·&nbsp; Weekly Store</span>
-      </a>
+      <a class="masthead-wordmark" href="#top" aria-label="Dia Tune-ups">Dia Tune-ups</a>
 
       <div class="utility-right">
-        <div class="utility-meta">
-          <span class="meta-label" id="issue-label">ISSUE NO. 002</span>
-          <span class="mono-pill">ABI V1</span>
-        </div>
-        <button type="button" class="btn-action btn-compact" id="open-submit-top">Submit a tweak</button>
+        <button type="button" class="btn-action" id="open-submit-top">Submit</button>
       </div>
     </div>
   </header>
 
   <main id="top">
-    <!-- Hero Article -->
     <section class="hero-band">
       <div class="hero-horizon" aria-hidden="true"></div>
-      <div class="reading-col hero-content">
-        <p class="hero-eyebrow meta-label">LOCAL PLUGIN REGISTRY &nbsp;·&nbsp; NO MSIX EDITS</p>
-        <h1 class="hero-title">Small native tweaks, printed for Dia.</h1>
+      <div class="reading-col">
+        <h1 class="hero-title">Tweaks for Dia.</h1>
         <p class="hero-lead">
-          Browse verified C++ and DLL extensions that load directly from
-          <code class="inline-code">%LOCALAPPDATA%\DiaTweaks\local\</code>
-          at runtime — calm, reversible, and kept out of Dia’s signed package.
+          Small add-ons crafted to make Dia feel more like yours on Windows.
         </p>
         <div class="hero-actions">
-          <a class="btn-action" href="#catalog">Browse the catalog</a>
-          <button type="button" class="btn-quiet" id="open-submit-hero">Submit via pull request</button>
-        </div>
-      </div>
-
-      <div class="hero-frame-wrap">
-        <div class="proof-frame" id="hero-spotlight" aria-live="polite">
-          <!-- Populated by app.js from catalog/index.json -->
+          <a class="btn-action" href="#tweaks">Browse tweaks</a>
         </div>
       </div>
     </section>
 
-    <!-- Editorial Feature Panel -->
-    <section class="feature-band" id="featured-band" hidden>
-      <div class="spread-container">
-        <div class="feature-panel" id="featured-panel"></div>
-      </div>
-    </section>
-
-    <!-- Archive Grid (The Catalog) -->
-    <section class="catalog-band" id="catalog">
+    <section class="catalog-band" id="tweaks">
       <div class="spread-container">
         <div class="catalog-head">
-          <div class="catalog-heading-group">
-            <h2 class="section-title">Local Tweaks</h2>
-            <span class="meta-label catalog-count" id="catalog-count">—</span>
-          </div>
+          <h2 class="section-title">Library</h2>
           <div class="catalog-controls">
-            <label class="search-wrap" aria-label="Search tweaks">
-              <span class="mono-label search-prefix">/</span>
-              <input
-                type="search"
-                id="search-input"
-                class="search-input"
-                placeholder="Search title, key, or author"
-                autocomplete="off"
-                spellcheck="false"
-              />
-            </label>
-            <label class="sort-wrap">
-              <span class="sr-only">Sort tweaks</span>
-              <select id="sort-select" class="sort-select">
-                <option value="featured">Featured &amp; newest</option>
-                <option value="newest">Newest first</option>
-                <option value="issue">Issue number</option>
-                <option value="name">Name A–Z</option>
-              </select>
-            </label>
+            <nav class="tag-strip" id="tag-strip" aria-label="Filter by status"></nav>
+            <input
+              type="search"
+              id="search-input"
+              class="search-input"
+              placeholder="Search"
+              aria-label="Search tweaks"
+              autocomplete="off"
+            />
           </div>
         </div>
 
-        <nav class="tag-strip" id="tag-strip" aria-label="Filter tweaks by tag">
-          <!-- Populated dynamically by app.js -->
-        </nav>
-
-        <div class="catalog-grid" id="catalog-grid" aria-live="polite">
-          <!-- Cover cards populated by app.js -->
-        </div>
+        <div class="catalog-grid" id="catalog-grid" aria-live="polite"></div>
 
         <div class="empty-state" id="empty-state" hidden>
-          <p class="empty-title">No tweaks match that filter.</p>
-          <p class="empty-copy">Try clearing your search or switching back to all status tags.</p>
-          <button type="button" class="btn-action btn-compact" id="reset-filters">Reset filters</button>
+          <p class="empty-copy">Nothing matches that filter.</p>
+          <button type="button" class="btn-quiet" id="reset-filters">Show all</button>
         </div>
       </div>
     </section>
 
-    <!-- Dark Postcard Insert -->
-    <section class="postcard-band" id="contribute">
+    <section class="postcard-band" id="submit">
       <div class="spread-container">
-        <article class="postcard" aria-label="Submit a local tweak">
+        <article class="postcard">
           <div class="postcard-copy">
-            <p class="mono-label postcard-kicker">AIR MAIL &nbsp;·&nbsp; PULL REQUEST WORKFLOW</p>
-            <h2 class="postcard-heading">Publish a tweak with one JSON card.</h2>
+            <h2 class="postcard-heading">Share something you made.</h2>
             <p class="postcard-text">
-              Add a single file under <code class="inline-code inline-code-dark">catalog/tweaks/&lt;id&gt;.json</code>
-              and open a pull request against <code class="inline-code inline-code-dark">gh-pages</code>.
-              Maintainer submissions are validated and auto-merged right into the store.
-              Community submissions wait for a manual review and ping
-              <code class="inline-code inline-code-dark">@jinanshm</code> automatically.
+              Add a short note, a link to download your tweak, and a screenshot or video preview.
+              Submissions from the community are reviewed before they appear here.
             </p>
             <div class="postcard-actions">
-              <button type="button" class="btn-inverted" id="open-submit-postcard">Open submission builder</button>
-              <a class="postcard-link" href="catalog/schema.json" target="_blank" rel="noopener">Read schema.json</a>
+              <button type="button" class="btn-inverted" id="open-submit-postcard">Submit a tweak</button>
             </div>
             <p class="postcard-signature">— Jinansh</p>
           </div>
 
-          <div class="postcard-collage" aria-hidden="true">
-            <div class="postmark">
-              <svg viewBox="0 0 120 120" width="112" height="112" fill="none">
-                <circle cx="60" cy="60" r="52" stroke="rgba(255,255,255,0.28)" stroke-width="1.2" />
-                <circle cx="60" cy="60" r="39" stroke="rgba(255,255,255,0.18)" stroke-width="1" stroke-dasharray="3 3" />
-                <text x="60" y="45" text-anchor="middle" fill="rgba(255,255,255,0.52)" font-size="8" letter-spacing="1.6" font-family="ui-monospace, monospace">DIA TUNE-UPS</text>
-                <text x="60" y="64" text-anchor="middle" fill="rgba(255,255,255,0.72)" font-size="11" letter-spacing="1.2" font-family="ui-monospace, monospace">ABI V1</text>
-                <text x="60" y="81" text-anchor="middle" fill="rgba(255,255,255,0.45)" font-size="7.5" letter-spacing="1.4" font-family="ui-monospace, monospace">DEC 2026</text>
-              </svg>
-            </div>
+          <div class="postcard-mark" aria-hidden="true">
+            <svg viewBox="0 0 120 120" width="118" height="118" fill="none" class="postmark">
+              <circle cx="60" cy="60" r="52" stroke="rgba(255,255,255,0.24)" stroke-width="1.2" />
+              <circle cx="60" cy="60" r="39" stroke="rgba(255,255,255,0.16)" stroke-width="1" stroke-dasharray="3 3" />
+              <text x="60" y="54" text-anchor="middle" fill="rgba(255,255,255,0.52)" font-size="8.5" letter-spacing="1.6" font-family="ui-monospace, monospace">DIA</text>
+              <text x="60" y="70" text-anchor="middle" fill="rgba(255,255,255,0.72)" font-size="8.5" letter-spacing="1.4" font-family="ui-monospace, monospace">TUNE-UPS</text>
+            </svg>
             <div class="stamp">
-              <span class="stamp-top">STORE</span>
               <span class="stamp-mark">D</span>
-              <span class="stamp-bottom">WIN 11</span>
-            </div>
-            <div class="pinned-note">
-              <span class="note-pin"></span>
-              <p class="note-path">catalog/tweaks/my-tweak.json</p>
-              <pre class="note-code">{
-  "id": "my-tweak",
-  "version": "1.0.0",
-  "abiVersion": 1,
-  "tags": ["experimental", "community"]
-}</pre>
             </div>
           </div>
         </article>
@@ -178,164 +99,137 @@
     <div class="spread-container footer-inner">
       <div class="footer-cols">
         <div class="footer-col">
-          <p class="mono-label footer-heading">Store</p>
-          <a href="#catalog">All tweaks</a>
-          <a href="#catalog" data-quick-tag="stable">Stable</a>
-          <a href="#catalog" data-quick-tag="beta">Beta</a>
-          <a href="#catalog" data-quick-tag="experimental">Experimental</a>
+          <span class="footer-heading">Browse</span>
+          <a href="#tweaks" data-quick-tag="all">All tweaks</a>
+          <a href="#tweaks" data-quick-tag="stable">Stable</a>
+          <a href="#tweaks" data-quick-tag="beta">Beta</a>
+          <a href="#tweaks" data-quick-tag="experimental">Experimental</a>
         </div>
         <div class="footer-col">
-          <p class="mono-label footer-heading">Install</p>
-          <span class="footer-text">diatweaks local add &lt;path&gt;</span>
-          <span class="footer-text">diatweaks local build</span>
-          <span class="footer-text">diatweaks local list</span>
+          <span class="footer-heading">Contribute</span>
+          <button type="button" class="footer-link-btn" id="open-submit-footer">Submit a tweak</button>
+          <a href="https://github.com/jinanshm/DiaTune-ups/pulls?q=is%3Apr+base%3Agh-pages" target="_blank" rel="noopener">Pending reviews</a>
         </div>
         <div class="footer-col">
-          <p class="mono-label footer-heading">Contribute</p>
-          <a href="#contribute">Submit a tweak</a>
-          <a href="catalog/schema.json" target="_blank" rel="noopener">Catalog schema</a>
-          <a href="catalog/examples/tweak.template.json" target="_blank" rel="noopener">JSON template</a>
-          <a href="https://github.com/jinanshm/DiaTune-ups/pulls?q=is%3Apr+base%3Agh-pages" target="_blank" rel="noopener">Open submissions</a>
-        </div>
-        <div class="footer-col">
-          <p class="mono-label footer-heading">Project</p>
-          <a href="https://github.com/jinanshm/DiaTune-ups" target="_blank" rel="noopener">GitHub repository</a>
+          <span class="footer-heading">Dia Tune-ups</span>
+          <a href="https://github.com/jinanshm/DiaTune-ups" target="_blank" rel="noopener">GitHub</a>
           <a href="https://github.com/jinanshm/DiaTune-ups/releases" target="_blank" rel="noopener">Releases</a>
-          <a href="fonts/README.md" target="_blank" rel="noopener">Font setup</a>
           <a href="https://www.diabrowser.com" target="_blank" rel="noopener">diabrowser.com</a>
         </div>
       </div>
 
       <div class="footer-bottom">
-        <span class="footer-legal">Dia Tune-ups Local Tweaks Store &nbsp;·&nbsp; Built for Dia on Windows 11 &nbsp;·&nbsp; Not affiliated with The Browser Company.</span>
+        <span class="footer-legal">Dia Tune-ups · Made for Dia on Windows. Not affiliated with The Browser Company.</span>
         <span class="footer-mark" aria-hidden="true">D</span>
       </div>
     </div>
   </footer>
 
-  <!-- Release-note detail modal -->
+  <!-- Detail sheet -->
   <div class="modal-backdrop" id="detail-modal" role="dialog" aria-modal="true" aria-labelledby="detail-title" hidden>
-    <div class="modal-sheet detail-sheet">
+    <div class="modal-sheet">
       <div class="modal-topbar">
-        <span class="meta-label" id="detail-issue">ISSUE NO. 001</span>
-        <button type="button" class="modal-close" id="detail-close" aria-label="Close release note">Close</button>
+        <span class="meta-text" id="detail-meta"></span>
+        <button type="button" class="modal-close" id="detail-close" aria-label="Close">Close</button>
       </div>
       <div id="detail-body"></div>
     </div>
   </div>
 
-  <!-- Submit a tweak generator modal -->
+  <!-- Submit sheet -->
   <div class="modal-backdrop" id="submit-modal" role="dialog" aria-modal="true" aria-labelledby="submit-title" hidden>
-    <div class="modal-sheet submit-sheet">
+    <div class="modal-sheet">
       <div class="modal-topbar">
-        <span class="meta-label">SUBMISSION BUILDER &nbsp;·&nbsp; GH-PAGES</span>
-        <button type="button" class="modal-close" id="submit-close" aria-label="Close submission builder">Close</button>
+        <span class="meta-text">Submit a tweak</span>
+        <button type="button" class="modal-close" id="submit-close" aria-label="Close">Close</button>
       </div>
       <div class="submit-content">
-        <h2 class="submit-title" id="submit-title">Draft a tweak entry.</h2>
+        <h2 class="submit-title" id="submit-title">Share your tweak.</h2>
         <p class="submit-lead">
-          Fill out the details below to generate a validated JSON file for
-          <code class="inline-code">catalog/tweaks/&lt;id&gt;.json</code>.
-          Maintainer PRs auto-merge; external PRs notify <code class="inline-code">@jinanshm</code> for review.
+          Add the basics and drop in a screenshot or short video so people can see it in action.
         </p>
 
         <form id="submit-form" class="submit-form" novalidate>
+          <div class="field">
+            <span class="field-label">Screenshot or video preview</span>
+            <div class="dropzone" id="media-dropzone" tabindex="0" role="button" aria-label="Upload screenshot or video">
+              <input type="file" id="media-file-input" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm" hidden />
+              <div id="media-placeholder" class="dropzone-empty">
+                <p class="dropzone-title">Drop an image or video here, or click to choose</p>
+                <p class="dropzone-hint">PNG, JPG, WebP, GIF (up to 10 MB) or MP4, WebM (up to 25 MB)</p>
+              </div>
+              <div id="media-preview-wrap" class="dropzone-preview" hidden>
+                <div id="media-preview-stage"></div>
+                <div class="dropzone-filebar">
+                  <span id="media-file-info" class="meta-text"></span>
+                  <button type="button" class="btn-link" id="media-remove-btn">Remove</button>
+                </div>
+              </div>
+            </div>
+            <p class="field-error" id="media-error" hidden></p>
+          </div>
+
           <div class="form-grid">
             <label class="field">
-              <span class="mono-label">ID (slug) *</span>
-              <input name="id" required placeholder="my-tweak" pattern="^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$" />
+              <span class="field-label">Name</span>
+              <input name="name" required maxlength="64" placeholder="Holiday Season" />
             </label>
             <label class="field">
-              <span class="mono-label">Display name *</span>
-              <input name="name" required placeholder="My Tweak" maxlength="64" />
+              <span class="field-label">Your GitHub username</span>
+              <input name="author" required placeholder="yourname" />
             </label>
             <label class="field">
-              <span class="mono-label">Author (GitHub) *</span>
-              <input name="author" required placeholder="your-handle" />
+              <span class="field-label">Status</span>
+              <select name="status">
+                <option value="stable">Stable</option>
+                <option value="beta">Beta</option>
+                <option value="experimental" selected>Experimental</option>
+              </select>
             </label>
             <label class="field">
-              <span class="mono-label">Version (semver) *</span>
+              <span class="field-label">Version</span>
               <input name="version" required value="1.0.0" placeholder="1.0.0" />
             </label>
-            <label class="field">
-              <span class="mono-label">Format *</span>
-              <select name="format">
-                <option value="zip">zip (source folder)</option>
-                <option value="dll">dll (precompiled)</option>
-                <option value="source">source (folder in repo)</option>
-                <option value="cpp">cpp (single file)</option>
-              </select>
-            </label>
-            <label class="field">
-              <span class="mono-label">Cover palette</span>
-              <select name="palette">
-                <option value="paper">paper</option>
-                <option value="winter">winter</option>
-                <option value="lavender">lavender</option>
-                <option value="warm">warm</option>
-                <option value="sage">sage</option>
-                <option value="rose">rose</option>
-              </select>
-            </label>
           </div>
 
           <label class="field">
-            <span class="mono-label">Tagline *</span>
-            <input name="tagline" required maxlength="140" placeholder="A concise one-line description of what this tweak does." />
+            <span class="field-label">Short summary</span>
+            <input name="tagline" required maxlength="140" placeholder="One sentence explaining what it adds." />
           </label>
 
           <label class="field">
-            <span class="mono-label">Description *</span>
-            <textarea name="description" rows="3" required maxlength="2000" placeholder="Explain features, shortcuts, configuration keys, and any build or runtime notes."></textarea>
+            <span class="field-label">Description</span>
+            <textarea name="description" rows="3" required maxlength="2000" placeholder="Share what it does, any shortcuts, and what to expect."></textarea>
           </label>
 
           <div class="form-grid">
             <label class="field">
-              <span class="mono-label">Download URL (https://) *</span>
-              <input name="downloadUrl" required placeholder="https://github.com/you/tweak/releases/latest" />
+              <span class="field-label">Download link</span>
+              <input name="downloadUrl" required placeholder="https://..." />
             </label>
             <label class="field">
-              <span class="mono-label">Source URL (https://)</span>
-              <input name="sourceUrl" placeholder="https://github.com/you/tweak" />
+              <span class="field-label">Source link (optional)</span>
+              <input name="sourceUrl" placeholder="https://..." />
             </label>
-          </div>
-
-          <div class="field">
-            <span class="mono-label">Status &amp; category tags * (pick 1–6, include a status tag)</span>
-            <div class="tag-checkboxes" id="submit-tags">
-              <label><input type="checkbox" value="stable" /> stable</label>
-              <label><input type="checkbox" value="beta" /> beta</label>
-              <label><input type="checkbox" value="experimental" checked /> experimental</label>
-              <label><input type="checkbox" value="deprecated" /> deprecated</label>
-              <label><input type="checkbox" value="community" checked /> community</label>
-              <label><input type="checkbox" value="official" /> official</label>
-              <label><input type="checkbox" value="visual" /> visual</label>
-              <label><input type="checkbox" value="productivity" /> productivity</label>
-              <label><input type="checkbox" value="sidebar" /> sidebar</label>
-              <label><input type="checkbox" value="toolbar" /> toolbar</label>
-              <label><input type="checkbox" value="window" /> window</label>
-              <label><input type="checkbox" value="developer" /> developer</label>
-              <label><input type="checkbox" value="utility" /> utility</label>
-            </div>
           </div>
 
           <label class="field">
-            <span class="mono-label">Install command</span>
-            <input name="installNote" placeholder="diatweaks local add path\to\my-tweak.zip" />
+            <span class="field-label">Preview link (optional, if hosted elsewhere)</span>
+            <input name="previewUrl" placeholder="https://..." />
           </label>
         </form>
 
-        <div class="generated-wrap">
-          <div class="generated-head">
-            <span class="mono-label" id="generated-path">catalog/tweaks/my-tweak.json</span>
-            <span class="mono-label" id="submit-status"></span>
-          </div>
-          <pre class="generated-json" id="generated-json"></pre>
+        <div class="submit-footer">
+          <p class="submit-note" id="submit-note"></p>
           <div class="submit-actions">
-            <button type="button" class="btn-action" id="copy-json-btn">Copy JSON</button>
-            <button type="button" class="btn-quiet" id="download-json-btn">Download .json</button>
-            <a class="btn-quiet" id="open-pr-link" href="https://github.com/jinanshm/DiaTune-ups/new/gh-pages?filename=catalog/tweaks/my-tweak.json" target="_blank" rel="noopener">Create file &amp; PR on GitHub →</a>
+            <button type="button" class="btn-action" id="download-json-btn">Save submission file</button>
+            <button type="button" class="btn-quiet" id="download-media-btn" hidden>Save renamed preview</button>
+            <a class="btn-quiet" id="open-pr-link" href="https://github.com/jinanshm/DiaTune-ups/upload/gh-pages" target="_blank" rel="noopener">Upload to GitHub</a>
           </div>
+          <details class="subtle-details">
+            <summary>Details</summary>
+            <pre class="generated-json" id="generated-json"></pre>
+          </details>
         </div>
       </div>
     </div>

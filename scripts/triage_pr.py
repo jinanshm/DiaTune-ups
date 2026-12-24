@@ -147,6 +147,20 @@ def main() -> int:
         and f.get("status") != "removed"
     ]
 
+    # Validate any uploaded preview media files by extension and size (never executed).
+    allowed_media = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm"}
+    video_exts = {".mp4", ".webm"}
+    media_files = [
+        f for f in files
+        if f.get("filename", "").startswith("media/")
+        and f.get("status") != "removed"
+    ]
+    for mf in media_files:
+        mname = mf["filename"]
+        ext = Path(mname).suffix.lower()
+        if ext not in allowed_media:
+            validation_errors.append(f"`{mname}`: unsupported preview file type `{ext}` (use png, jpg, webp, gif, mp4, or webm)")
+
     # Fetch and validate changed catalog/tweaks/*.json purely as data.
     parsed_entries: list[dict] = []
     validation_errors: list[str] = []

@@ -1,7 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-24T12:30:00Z",
-  "abiVersion": 1,
+  "generatedAt": "2026-12-24T12:48:37Z",
   "latestIssue": 2,
   "count": 2,
   "tagCounts": {
@@ -17,34 +16,31 @@
       "id": "holiday-season",
       "issue": 1,
       "name": "Holiday Season",
-      "tagline": "Seasonal snowfall and interactive snowballs on Dia's new-tab chat box.",
-      "description": "A native C++/Win32 seasonal snow overlay anchored to Dia's new-tab CommandBarCard composer. Snowflakes fall with drifting wind, accumulate on the composer rim and bottom horizon, and respond to your cursor so you can plow drifts, gather snowballs, stack snowmen, and toss crumbs. Automatically hides off the new-tab page, masks open WinUI menus and Win32 context menus, and paces frames adaptively to stay light on CPU.",
+      "tagline": "Snowfall and interactive snowballs for your new tab page.",
+      "description": "Brings quiet falling snow to Dia's new tab page. Snow settles softly along the top of the search box and along the bottom edge of the window, and you can sweep through the drift, roll snowballs, and stack snowmen with your cursor. It hides automatically when you switch tabs or open a menu.",
       "author": "jinanshm",
       "authorUrl": "https://github.com/jinanshm",
       "version": "1.0.0",
       "date": "2026-12-24",
       "abiVersion": 1,
-      "format": "source",
+      "format": "zip",
       "tags": [
         "experimental",
         "official",
         "visual"
       ],
       "featured": true,
-      "downloadUrl": "https://github.com/jinanshm/DiaTune-ups/tree/master/tweaks/HolidaySeason",
-      "sourceUrl": "https://github.com/jinanshm/DiaTune-ups/tree/master/tweaks/HolidaySeason",
-      "previewImage": "",
+      "sourceFolder": "tweaks/HolidaySeason",
+      "downloadUrl": "downloads/holiday-season.zip",
+      "sourceUrl": "https://github.com/jinanshm/DiaTune-ups/tree/gh-pages/tweaks/HolidaySeason",
+      "previewMedia": "",
       "palette": "winter",
-      "patchKeys": [
-        "holidaySeason"
-      ],
-      "installNote": "diatweaks local add tweaks\\HolidaySeason",
-      "requirements": "Dia on Windows 11 · DiaTweaks ABI v1 · MSVC C++ Build Tools",
+      "installNote": "diatweaks local add path\\to\\holiday-season.zip",
       "changelog": [
         {
           "version": "1.0.0",
           "date": "2026-12-24",
-          "notes": "Windows port with CommandBarCard anchoring, popup/menu masking, owned overlay z-order sandwiching, instant tab-switch hiding, and adaptive frame pacing."
+          "notes": "Initial release with smooth tab switching, menu awareness, and light background performance."
         }
       ]
     },
@@ -52,14 +48,14 @@
       "id": "sidebar-library",
       "issue": 2,
       "name": "Sidebar Library",
-      "tagline": "Tasks, Easels, Media, Downloads, and Archive in a quiet sidebar drawer.",
-      "description": "Adds a modular Library drawer directly beside your current page (Ctrl+Shift+L) with five configurable sub-tweaks: the main Library drawer, recent downloads hover previews, dust dissolve animations when hiding or clearing items, a local recoverable Tasks list, and visual Easels boards with shapes, text, drawings, and images stored under %LOCALAPPDATA%\\DiaTweaks\\library.",
+      "tagline": "Tasks, visual boards, downloads, and saved tabs beside your page.",
+      "description": "Opens a quiet Library drawer next to whatever you're reading with Ctrl+Shift+L. Keep a simple local task list, sketch ideas on visual boards, glance at recent downloads, and browse your archived tabs in one calm place.",
       "author": "jinanshm",
       "authorUrl": "https://github.com/jinanshm",
       "version": "1.0.0",
       "date": "2026-12-24",
       "abiVersion": 1,
-      "format": "source",
+      "format": "zip",
       "tags": [
         "beta",
         "official",
@@ -67,24 +63,17 @@
         "productivity"
       ],
       "featured": false,
-      "downloadUrl": "https://github.com/jinanshm/DiaTune-ups/tree/master/tweaks/SidebarLibrary",
-      "sourceUrl": "https://github.com/jinanshm/DiaTune-ups/tree/master/tweaks/SidebarLibrary",
-      "previewImage": "",
+      "sourceFolder": "tweaks/SidebarLibrary",
+      "downloadUrl": "downloads/sidebar-library.zip",
+      "sourceUrl": "https://github.com/jinanshm/DiaTune-ups/tree/gh-pages/tweaks/SidebarLibrary",
+      "previewMedia": "",
       "palette": "lavender",
-      "patchKeys": [
-        "sidebarLibrary",
-        "sidebarLibraryRecent",
-        "sidebarLibraryDust",
-        "tasks",
-        "easels"
-      ],
-      "installNote": "diatweaks local add tweaks\\SidebarLibrary",
-      "requirements": "Dia on Windows 11 · DiaTweaks ABI v1 · MSVC C++ Build Tools",
+      "installNote": "diatweaks local add path\\to\\sidebar-library.zip",
       "changelog": [
         {
           "version": "1.0.0",
           "date": "2026-12-24",
-          "notes": "Modular Windows port with Tasks, Easels, Media, Downloads, and Archive tabs plus optional dust dissolve effect."
+          "notes": "First release with Tasks, Easels, Media, Downloads, and Archive."
         }
       ]
     }

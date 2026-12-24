@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 TWEAKS_DIR = ROOT / "catalog" / "tweaks"
+MEDIA_DIR = ROOT / "media"
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$")
 AUTHOR_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
@@ -27,10 +28,14 @@ ALLOWED_TAGS = STATUS_TAGS | {
     "sidebar",
     "toolbar",
     "window",
-    "developer",
     "utility",
 }
 ALLOWED_PALETTES = {"winter", "lavender", "warm", "sage", "rose", "paper"}
+ALLOWED_MEDIA_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm"}
+VIDEO_EXTS = {".mp4", ".webm"}
+MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_VIDEO_BYTES = 25 * 1024 * 1024
+
 ALLOWED_KEYS = {
     "id",
     "issue",
@@ -46,7 +51,9 @@ ALLOWED_KEYS = {
     "tags",
     "featured",
     "downloadUrl",
+    "sourceFolder",
     "sourceUrl",
+    "previewMedia",
     "previewImage",
     "palette",
     "patchKeys",
@@ -62,8 +69,6 @@ REQUIRED_KEYS = {
     "author",
     "version",
     "date",
-    "abiVersion",
-    "format",
     "tags",
     "downloadUrl",
 }
@@ -84,6 +89,34 @@ def validate_https_url(value: str, label: str, errors: list[str], allow_empty: b
         return
     if not isinstance(value, str) or not value.startswith("https://") or any(c.isspace() for c in value):
         errors.append(f"{label}: must be a valid https:// URL")
+
+
+def is_safe_relative(value: str, prefix: str) -> bool:
+    return (
+        isinstance(value, str)
+        and value.startswith(prefix)
+        and ".." not in value
+        and "\\" not in value
+        and not any(c.isspace() for c in value)
+    )
+
+
+def validate_media_value(value: object, label: str, errors: list[str]) -> None:
+    if not isinstance(value, str):
+        errors.append(f"{label}: must be a string")
+        return
+    if value == "":
+        return
+    if value.startswith("https://"):
+        if any(c.isspace() for c in value):
+            errors.append(f"{label}: URL must not contain spaces")
+        return
+    if is_safe_relative(value, "media/"):
+        ext = Path(value).suffix.lower()
+        if ext not in ALLOWED_MEDIA_EXTS:
+            errors.append(f"{label}: unsupported file type '{ext}' (allowed: {sorted(ALLOWED_MEDIA_EXTS)})")
+        return
+    errors.append(f"{label}: must be empty, an https:// URL, or a relative media/ path")
 
 
 def validate_entry(data: object, expected_id: str | None = None) -> list[str]:
@@ -124,16 +157,16 @@ def validate_entry(data: object, expected_id: str | None = None) -> list[str]:
 
     ver = data.get("version")
     if not isinstance(ver, str) or not SEMVER_RE.match(ver):
-        errors.append("version: must be semver (e.g. 1.0.0 or 1.2.0-beta.1)")
+        errors.append("version: must be semver (e.g. 1.0.0)")
 
     validate_date(data.get("date", ""), "date", errors)
 
-    abi = data.get("abiVersion")
-    if not isinstance(abi, int) or isinstance(abi, bool) or abi < 1:
-        errors.append("abiVersion: must be an integer >= 1")
+    if "abiVersion" in data:
+        abi = data["abiVersion"]
+        if not isinstance(abi, int) or isinstance(abi, bool) or abi < 1:
+            errors.append("abiVersion: must be an integer >= 1")
 
-    fmt = data.get("format")
-    if fmt not in ALLOWED_FORMATS:
+    if "format" in data and data["format"] not in ALLOWED_FORMATS:
         errors.append(f"format: must be one of {sorted(ALLOWED_FORMATS)}")
 
     tags = data.get("tags")
@@ -151,16 +184,22 @@ def validate_entry(data: object, expected_id: str | None = None) -> list[str]:
     if "featured" in data and not isinstance(data["featured"], bool):
         errors.append("featured: must be a boolean")
 
-    validate_https_url(data.get("downloadUrl", ""), "downloadUrl", errors)
+    dl = data.get("downloadUrl", "")
+    if not (isinstance(dl, str) and (dl.startswith("https://") or (is_safe_relative(dl, "downloads/") and dl.endswith(".zip")))):
+        errors.append("downloadUrl: must be an https:// URL or relative downloads/<id>.zip path")
+
+    if "sourceFolder" in data:
+        sf = data["sourceFolder"]
+        if not (is_safe_relative(sf, "tweaks/") and len(sf) > len("tweaks/")):
+            errors.append("sourceFolder: must be a relative tweaks/<Folder> path")
+
     if "sourceUrl" in data:
         validate_https_url(data["sourceUrl"], "sourceUrl", errors, allow_empty=True)
 
+    if "previewMedia" in data:
+        validate_media_value(data["previewMedia"], "previewMedia", errors)
     if "previewImage" in data:
-        pv = data["previewImage"]
-        if not isinstance(pv, str):
-            errors.append("previewImage: must be a string")
-        elif pv and not (pv.startswith("https://") or (not pv.startswith("/") and ".." not in pv and pv.startswith("assets/"))):
-            errors.append("previewImage: must be empty, an https:// URL, or a relative assets/ path")
+        validate_media_value(data["previewImage"], "previewImage", errors)
 
     if "palette" in data and data["palette"] not in ALLOWED_PALETTES:
         errors.append(f"palette: must be one of {sorted(ALLOWED_PALETTES)}")
@@ -195,12 +234,26 @@ def validate_entry(data: object, expected_id: str | None = None) -> list[str]:
     return errors
 
 
+def validate_media_dir() -> list[str]:
+    errs: list[str] = []
+    if not MEDIA_DIR.exists():
+        return errs
+    for p in sorted(MEDIA_DIR.iterdir()):
+        if not p.is_file() or p.name.startswith("."):
+            continue
+        ext = p.suffix.lower()
+        if ext not in ALLOWED_MEDIA_EXTS:
+            errs.append(f"media/{p.name}: unsupported extension '{ext}'")
+            continue
+        limit = MAX_VIDEO_BYTES if ext in VIDEO_EXTS else MAX_IMAGE_BYTES
+        size = p.stat().st_size
+        if size > limit:
+            errs.append(f"media/{p.name}: {size / (1024 * 1024):.1f} MB exceeds {limit // (1024 * 1024)} MB limit")
+    return errs
+
+
 def main(argv: list[str]) -> int:
     paths = [Path(p) for p in argv[1:]] if len(argv) > 1 else sorted(TWEAKS_DIR.glob("*.json"))
-    if not paths:
-        print("OK: no tweak entries found")
-        return 0
-
     all_ok = True
     seen_ids: dict[str, Path] = {}
     seen_issues: dict[int, Path] = {}
@@ -241,6 +294,11 @@ def main(argv: list[str]) -> int:
                 print(f"  - {e}", file=sys.stderr)
         else:
             print(f"OK {path.name}")
+
+    if len(argv) <= 1:
+        for me in validate_media_dir():
+            all_ok = False
+            print(f"ERROR {me}", file=sys.stderr)
 
     return 0 if all_ok else 1
 
