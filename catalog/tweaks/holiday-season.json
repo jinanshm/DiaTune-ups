@@ -12,7 +12,7 @@
   "featured": true,
   "sourceFolder": "tweaks/HolidaySeason",
   "downloadUrl": "downloads/holiday-season.zip",
-  "previewMedia": "media/holiday-season.jpg",
+  "previewMedia": "",
   "palette": "sunshine",
   "installNote": "diatweaks local add path\\to\\holiday-season.zip",
   "changelog": [

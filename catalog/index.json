@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-24T13:18:23Z",
+  "generatedAt": "2026-12-24T13:27:21Z",
   "latestIssue": 2,
   "count": 2,
   "tagCounts": {
@@ -30,7 +30,7 @@
       "featured": true,
       "sourceFolder": "tweaks/HolidaySeason",
       "downloadUrl": "downloads/holiday-season.zip",
-      "previewMedia": "media/holiday-season.jpg",
+      "previewMedia": "",
       "palette": "sunshine",
       "installNote": "diatweaks local add path\\to\\holiday-season.zip",
       "changelog": [
@@ -60,7 +60,7 @@
       "featured": false,
       "sourceFolder": "tweaks/SidebarLibrary",
       "downloadUrl": "downloads/sidebar-library.zip",
-      "previewMedia": "media/sidebar-library.jpg",
+      "previewMedia": "",
       "palette": "mist",
       "installNote": "diatweaks local add path\\to\\sidebar-library.zip",
       "changelog": [
