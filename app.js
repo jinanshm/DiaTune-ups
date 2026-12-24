@@ -1,11 +1,11 @@
-/* Dia Tune-ups — calm storefront client (no dependencies). */
+/* Dia Tune-ups — Tweaks Store client (zero dependencies, repo-only policy). */
 (() => {
   'use strict';
 
   const REPO_SLUG = 'jinanshm/DiaTune-ups';
   const STORE_BRANCH = 'gh-pages';
   const STATUS_FILTERS = ['all', 'stable', 'beta', 'experimental'];
-  const VIDEO_EXT_RE = /\.(mp4|webm)(\?|#|$)/i;
+  const VIDEO_EXT_RE = /\.(mp4|webm)$/i;
   const ALLOWED_MEDIA_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm']);
   const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
   const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
@@ -24,6 +24,7 @@
 
   const state = {
     tweaks: [],
+    view: 'library',
     tag: 'all',
     query: '',
     uploadedFile: null,
@@ -46,26 +47,27 @@
     return node;
   }
 
-  function safeUrl(url) {
-    if (typeof url !== 'string' || !url) return '#';
-    if (url.startsWith('https://')) return url;
-    if ((url.startsWith('downloads/') || url.startsWith('media/')) && !url.includes('..') && !url.includes('\\')) {
-      return url;
-    }
-    return '#';
+  function safeLocalPath(path, prefix) {
+    if (typeof path !== 'string' || !path.startsWith(prefix) || path.includes('..') || path.includes('\\')) return '';
+    return path;
   }
 
-  function statusLabel(tags = []) {
+  function statusWord(tags = []) {
     for (const s of ['stable', 'beta', 'experimental', 'deprecated']) {
       if (tags.includes(s)) return s.charAt(0).toUpperCase() + s.slice(1);
     }
     return 'Community';
   }
 
-  function formatDate(iso) {
-    if (!iso) return '';
+  function formatMonth(iso) {
     const d = new Date(`${iso}T12:00:00Z`);
-    if (Number.isNaN(d.getTime())) return iso;
+    if (Number.isNaN(d.getTime())) return 'Recent';
+    return d.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  }
+
+  function formatDate(iso) {
+    const d = new Date(`${iso}T12:00:00Z`);
+    if (Number.isNaN(d.getTime())) return iso || '';
     return d.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
   }
 
@@ -77,73 +79,84 @@
       .slice(0, 48);
   }
 
-  function buildMediaElement(tweak, interactiveVideo = false) {
-    const media = tweak.previewMedia || tweak.previewImage || '';
-    const src = safeUrl(media);
-    if (src !== '#') {
-      if (VIDEO_EXT_RE.test(media)) {
+  function folderify(text) {
+    return String(text || '')
+      .replace(/[^A-Za-z0-9_-]+/g, '')
+      .slice(0, 48) || 'MyTweak';
+  }
+
+  function buildMedia(tweak, controls = false) {
+    const mediaPath = safeLocalPath(tweak.previewMedia || '', 'media/');
+    if (mediaPath) {
+      if (VIDEO_EXT_RE.test(mediaPath)) {
         return el('video', {
-          src,
+          src: mediaPath,
           muted: true,
           loop: true,
           playsinline: true,
           autoplay: true,
-          controls: interactiveVideo,
+          controls,
           preload: 'metadata',
-          'aria-label': `${tweak.name} preview video`,
+          'aria-label': `${tweak.name} preview`,
         });
       }
       return el('img', {
-        src,
+        src: mediaPath,
         alt: `${tweak.name} preview`,
-        loading: interactiveVideo ? 'eager' : 'lazy',
+        loading: controls ? 'eager' : 'lazy',
       });
     }
-
-    // Calm unmarked wash when no screenshot or video has been uploaded yet.
-    const palette = tweak.palette || 'paper';
-    const initial = (tweak.name || 'D').trim().charAt(0).toUpperCase();
-    return el('div', { className: `cover-wash cover-wash--${palette}`, 'aria-hidden': 'true' }, [
-      el('span', { className: 'cover-wash-letter', textContent: initial }),
-    ]);
+    const palette = tweak.palette || 'stone';
+    return el('div', { className: `atm-cover atm-cover--${palette}`, 'aria-hidden': 'true' });
   }
 
-  function renderTabs() {
+  function switchView(view) {
+    state.view = view === 'updates' ? 'updates' : 'library';
+    document.querySelectorAll('[data-view]').forEach((sec) => {
+      sec.hidden = sec.getAttribute('data-view') !== state.view;
+    });
+    document.querySelectorAll('[data-view-switch]').forEach((btn) => {
+      const target = btn.getAttribute('data-view-switch');
+      if (btn.classList.contains('nav-link') || btn.classList.contains('switch-btn')) {
+        btn.classList.toggle('is-active', target === state.view);
+      }
+    });
+    const anchor = document.getElementById(state.view === 'updates' ? 'updates' : 'browse');
+    if (anchor) anchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function renderFilters() {
     const strip = document.getElementById('tag-strip');
     strip.innerHTML = '';
     STATUS_FILTERS.forEach((tag) => {
       const label = tag === 'all' ? 'All' : tag.charAt(0).toUpperCase() + tag.slice(1);
-      const btn = el('button', {
+      strip.appendChild(el('button', {
         type: 'button',
-        className: `tag-tab${state.tag === tag ? ' is-active' : ''}`,
+        className: `filter-pill${state.tag === tag ? ' is-active' : ''}`,
         'aria-pressed': state.tag === tag ? 'true' : 'false',
         textContent: label,
         onClick: () => {
           state.tag = tag;
-          renderTabs();
-          renderGrid();
+          renderFilters();
+          renderLibrary();
         },
-      });
-      strip.appendChild(btn);
+      }));
     });
   }
 
-  function filteredTweaks() {
+  function renderLibrary() {
+    const grid = document.getElementById('catalog-grid');
+    const empty = document.getElementById('empty-state');
     const q = state.query.trim().toLowerCase();
-    return state.tweaks.filter((t) => {
+
+    const items = state.tweaks.filter((t) => {
       if (state.tag !== 'all' && !(t.tags || []).includes(state.tag)) return false;
       if (!q) return true;
-      return [t.name, t.tagline, t.description, t.author, ...(t.tags || [])]
+      return [t.name, t.headline, t.tagline, t.description, t.author, ...(t.tags || [])]
         .join(' ')
         .toLowerCase()
         .includes(q);
     });
-  }
-
-  function renderGrid() {
-    const grid = document.getElementById('catalog-grid');
-    const empty = document.getElementById('empty-state');
-    const items = filteredTweaks();
 
     grid.innerHTML = '';
     if (items.length === 0) {
@@ -155,17 +168,13 @@
     empty.hidden = true;
 
     items.forEach((tweak) => {
-      const dlHref = safeUrl(tweak.downloadUrl);
-      const isLocalZip = dlHref.startsWith('downloads/');
+      const pal = tweak.palette || 'stone';
       const card = el('article', {
-        className: 'tweak-card',
+        className: 'app-card',
         tabindex: '0',
         role: 'button',
         'aria-label': tweak.name,
-        onClick: (e) => {
-          if (e.target.closest('a')) return;
-          openDetail(tweak.id);
-        },
+        onClick: () => openDetail(tweak.id),
         onKeydown: (e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
@@ -173,21 +182,16 @@
           }
         },
       }, [
-        el('div', { className: 'card-media' }, [buildMediaElement(tweak, false)]),
+        el('div', { className: 'card-cover' }, [buildMedia(tweak, false)]),
         el('div', { className: 'card-body' }, [
-          el('span', { className: 'card-status', textContent: statusLabel(tweak.tags) }),
-          el('h3', { className: 'card-title', textContent: tweak.name }),
-          el('p', { className: 'card-tagline', textContent: tweak.tagline }),
-          el('div', { className: 'card-footer' }, [
-            el('span', { className: 'card-author', textContent: `By ${tweak.author}` }),
-            el('a', {
-              className: 'card-dl',
-              href: dlHref,
-              download: isLocalZip ? '' : undefined,
-              target: isLocalZip ? undefined : '_blank',
-              rel: isLocalZip ? undefined : 'noopener',
-              textContent: 'Download',
-            }),
+          el('div', { className: 'card-identity' }, [
+            el('span', { className: `tweak-badge tweak-badge--${pal}`, textContent: (tweak.name || 'D').charAt(0) }),
+            el('span', { className: 'card-name', textContent: tweak.name }),
+          ]),
+          el('h3', { className: 'card-headline', textContent: tweak.headline || tweak.name }),
+          el('div', { className: 'card-bottom' }, [
+            el('span', { textContent: statusWord(tweak.tags) }),
+            el('span', { className: 'card-arrow', textContent: '→' }),
           ]),
         ]),
       ]);
@@ -195,19 +199,72 @@
     });
   }
 
+  function renderUpdates() {
+    const feed = document.getElementById('updates-feed');
+    feed.innerHTML = '';
+
+    const entries = [];
+    state.tweaks.forEach((t) => {
+      const logs = Array.isArray(t.changelog) && t.changelog.length
+        ? t.changelog
+        : [{ version: t.version, date: t.date, notes: t.tagline }];
+      logs.forEach((log) => {
+        entries.push({ tweak: t, version: log.version, date: log.date, notes: log.notes });
+      });
+    });
+    entries.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+
+    const groups = new Map();
+    entries.forEach((entry) => {
+      const m = formatMonth(entry.date);
+      if (!groups.has(m)) groups.set(m, []);
+      groups.get(m).push(entry);
+    });
+
+    groups.forEach((list, month) => {
+      const grid = el('div', { className: 'updates-grid' });
+      list.forEach(({ tweak, version, date, notes }) => {
+        grid.appendChild(el('article', {
+          className: 'update-item',
+          onClick: () => openDetail(tweak.id),
+        }, [
+          el('div', { className: 'update-meta' }, [
+            el('span', { textContent: formatDate(date) }),
+            el('span', { textContent: '·' }),
+            el('span', { textContent: `v${version}` }),
+          ]),
+          el('h3', { className: 'update-title', textContent: tweak.name }),
+          el('p', { className: 'update-notes', textContent: notes }),
+          el('p', { className: 'shipped-by' }, [
+            'Shipped by ',
+            el('span', { textContent: tweak.author }),
+          ]),
+        ]));
+      });
+      feed.appendChild(el('div', { className: 'month-group' }, [
+        el('h2', { className: 'month-title', textContent: month }),
+        grid,
+      ]));
+    });
+  }
+
   function openDetail(id) {
     const tweak = state.tweaks.find((t) => t.id === id);
     if (!tweak) return;
 
-    const dlHref = safeUrl(tweak.downloadUrl);
-    const isLocalZip = dlHref.startsWith('downloads/');
-    document.getElementById('detail-meta').textContent =
-      `${statusLabel(tweak.tags)} · ${tweak.version} · ${formatDate(tweak.date)}`;
+    const dlHref = safeLocalPath(tweak.downloadUrl, 'downloads/') || '#';
+    const srcFolder = safeLocalPath(tweak.sourceFolder, 'tweaks/');
+    const repoSourceUrl = srcFolder
+      ? `https://github.com/${REPO_SLUG}/tree/${STORE_BRANCH}/${srcFolder}`
+      : '';
 
-    const installCmd = tweak.installNote || `diatweaks local add ${tweak.id}.zip`;
+    document.getElementById('detail-meta').textContent =
+      `${statusWord(tweak.tags)} · ${tweak.version} · ${formatDate(tweak.date)}`;
+
+    const installCmd = tweak.installNote || `diatweaks local add path\\to\\${tweak.id}.zip`;
     const copyBtn = el('button', {
       type: 'button',
-      className: 'btn-link',
+      className: 'text-btn',
       textContent: 'Copy',
       onClick: () => {
         navigator.clipboard?.writeText(installCmd).then(() => {
@@ -218,31 +275,29 @@
     });
 
     const actions = el('div', { className: 'detail-actions' }, [
-      el('a', {
-        className: 'btn-action',
-        href: dlHref,
-        download: isLocalZip ? '' : undefined,
-        target: isLocalZip ? undefined : '_blank',
-        rel: isLocalZip ? undefined : 'noopener',
-        textContent: 'Download',
-      }),
+      el('a', { className: 'btn-pill', href: dlHref, download: '', textContent: 'Download' }),
     ]);
-    if (tweak.sourceUrl) {
+    if (repoSourceUrl) {
       actions.appendChild(el('a', {
-        className: 'btn-quiet',
-        href: safeUrl(tweak.sourceUrl),
+        className: 'btn-pill-outline',
+        href: repoSourceUrl,
         target: '_blank',
         rel: 'noopener',
-        textContent: 'View files',
+        textContent: 'View source',
       }));
     }
 
-    const content = el('div', { className: 'detail-content' }, [
-      el('div', { className: 'detail-media' }, [buildMediaElement(tweak, true)]),
-      el('span', { className: 'card-status', textContent: `By ${tweak.author}` }),
+    const body = document.getElementById('detail-body');
+    body.innerHTML = '';
+    body.appendChild(el('div', { className: 'detail-content' }, [
+      el('div', { className: 'detail-media' }, [buildMedia(tweak, true)]),
+      el('p', { className: 'shipped-by', style: 'margin:0 0 6px;' }, [
+        'Shipped by ',
+        el('span', { textContent: tweak.author }),
+      ]),
       el('h2', { className: 'detail-title', id: 'detail-title', textContent: tweak.name }),
       el('p', { className: 'detail-tagline', textContent: tweak.tagline }),
-      el('p', { className: 'detail-description', textContent: tweak.description }),
+      el('p', { className: 'detail-desc', textContent: tweak.description }),
       actions,
       el('details', { className: 'subtle-details' }, [
         el('summary', { textContent: 'How to install' }),
@@ -251,11 +306,8 @@
           copyBtn,
         ]),
       ]),
-    ]);
+    ]));
 
-    const body = document.getElementById('detail-body');
-    body.innerHTML = '';
-    body.appendChild(content);
     document.getElementById('detail-modal').hidden = false;
     document.body.style.overflow = 'hidden';
     history.replaceState(null, '', `#tweak/${encodeURIComponent(tweak.id)}`);
@@ -266,7 +318,7 @@
     document.getElementById(id).hidden = true;
     document.body.style.overflow = '';
     if (clearHash && location.hash.startsWith('#tweak/')) {
-      history.replaceState(null, '', '#tweaks');
+      history.replaceState(null, '', '#browse');
     }
   }
 
@@ -292,7 +344,7 @@
 
     const ext = (file.name.split('.').pop() || '').toLowerCase();
     if (!ALLOWED_MEDIA_EXTS.has(ext)) {
-      errEl.textContent = 'Please choose a PNG, JPG, WebP, GIF, MP4, or WebM file.';
+      errEl.textContent = 'Choose a PNG, JPG, WebP, GIF, MP4, or WebM file.';
       errEl.hidden = false;
       return;
     }
@@ -300,7 +352,7 @@
     const isVideo = ext === 'mp4' || ext === 'webm';
     const maxBytes = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
     if (file.size > maxBytes) {
-      errEl.textContent = `That file is too large (${(file.size / 1048576).toFixed(1)} MB). Limit is ${maxBytes / 1048576} MB.`;
+      errEl.textContent = `File is ${(file.size / 1048576).toFixed(1)} MB — max is ${maxBytes / 1048576} MB.`;
       errEl.hidden = false;
       return;
     }
@@ -328,14 +380,13 @@
     const fd = new FormData(document.getElementById('submit-form'));
     const name = String(fd.get('name') || '').trim();
     const id = slugify(name) || 'my-tweak';
+    const headline = String(fd.get('headline') || name || 'New tweak').trim();
     const author = String(fd.get('author') || 'yourname').trim();
+    const folder = folderify(fd.get('folder') || name);
     const status = String(fd.get('status') || 'experimental');
     const version = String(fd.get('version') || '1.0.0').trim();
     const tagline = String(fd.get('tagline') || '').trim();
     const description = String(fd.get('description') || '').trim();
-    const downloadUrl = String(fd.get('downloadUrl') || '').trim();
-    const sourceUrl = String(fd.get('sourceUrl') || '').trim();
-    const previewUrl = String(fd.get('previewUrl') || '').trim();
     const today = new Date().toISOString().slice(0, 10);
 
     let previewMedia = '';
@@ -344,43 +395,47 @@
       const ext = (state.uploadedFile.name.split('.').pop() || 'png').toLowerCase();
       mediaFileName = `${id}.${ext}`;
       previewMedia = `media/${mediaFileName}`;
-    } else if (previewUrl.startsWith('https://')) {
-      previewMedia = previewUrl;
     }
 
     const payload = {
       id,
       name: name || 'My Tweak',
+      headline,
       tagline,
       description,
       author,
-      authorUrl: `https://github.com/${author}`,
       version,
       date: today,
-      abiVersion: 1,
-      format: 'zip',
       tags: [status, 'community'],
       featured: false,
-      downloadUrl,
-      ...(sourceUrl ? { sourceUrl } : {}),
+      sourceFolder: `tweaks/${folder}`,
+      downloadUrl: `downloads/${id}.zip`,
       previewMedia,
-      palette: 'paper',
+      palette: 'stone',
       installNote: `diatweaks local add path\\to\\${id}.zip`,
       changelog: [{ version, date: today, notes: 'Initial release.' }],
     };
 
-    return { payload, mediaFileName };
+    return { payload, mediaFileName, folder };
   }
 
   function refreshSubmission() {
-    const { payload, mediaFileName } = buildSubmission();
+    const { payload, mediaFileName, folder } = buildSubmission();
     document.getElementById('generated-json').textContent = JSON.stringify(payload, null, 2);
-    const note = document.getElementById('submit-note');
-    note.textContent = mediaFileName
-      ? `Save both files, then upload them to GitHub: your entry file (${payload.id}.json) into catalog/tweaks/ and your preview (${mediaFileName}) into media/.`
-      : `Save your entry file (${payload.id}.json) and upload it to catalog/tweaks/ on GitHub to open a submission.`;
-    document.getElementById('open-pr-link').href =
-      `https://github.com/${REPO_SLUG}/upload/${STORE_BRANCH}/catalog/tweaks`;
+
+    const list = document.getElementById('pr-checklist');
+    list.innerHTML = '';
+    list.appendChild(document.createTextNode('Include these in your pull request against '));
+    list.appendChild(el('code', { textContent: STORE_BRANCH }));
+    list.appendChild(document.createTextNode(': '));
+    list.appendChild(el('code', { textContent: `tweaks/${folder}/` }));
+    list.appendChild(document.createTextNode(', '));
+    list.appendChild(el('code', { textContent: `catalog/tweaks/${payload.id}.json` }));
+    if (mediaFileName) {
+      list.appendChild(document.createTextNode(', and '));
+      list.appendChild(el('code', { textContent: `media/${mediaFileName}` }));
+    }
+    list.appendChild(document.createTextNode('.'));
   }
 
   function openSubmit() {
@@ -391,24 +446,27 @@
   }
 
   function wireEvents() {
+    document.querySelectorAll('[data-view-switch]').forEach((btn) => {
+      btn.addEventListener('click', () => switchView(btn.getAttribute('data-view-switch')));
+    });
+
     document.getElementById('search-input').addEventListener('input', (e) => {
       state.query = e.target.value;
-      renderGrid();
+      renderLibrary();
     });
     document.getElementById('reset-filters').addEventListener('click', () => {
       state.tag = 'all';
       state.query = '';
       document.getElementById('search-input').value = '';
-      renderTabs();
-      renderGrid();
+      renderFilters();
+      renderLibrary();
     });
 
-    ['open-submit-top', 'open-submit-postcard', 'open-submit-footer'].forEach((id) => {
+    ['open-submit-nav', 'open-submit-postcard', 'open-submit-footer'].forEach((id) => {
       document.getElementById(id).addEventListener('click', openSubmit);
     });
     document.getElementById('detail-close').addEventListener('click', () => closeModal('detail-modal', true));
     document.getElementById('submit-close').addEventListener('click', () => closeModal('submit-modal', false));
-
     document.getElementById('detail-modal').addEventListener('click', (e) => {
       if (e.target.id === 'detail-modal') closeModal('detail-modal', true);
     });
@@ -422,35 +480,21 @@
       }
     });
 
-    document.querySelectorAll('[data-quick-tag]').forEach((link) => {
-      link.addEventListener('click', () => {
-        state.tag = link.getAttribute('data-quick-tag') || 'all';
-        renderTabs();
-        renderGrid();
-      });
-    });
-
-    const dropzone = document.getElementById('media-dropzone');
-    const fileInput = document.getElementById('media-file-input');
-    dropzone.addEventListener('click', (e) => {
+    const dz = document.getElementById('media-dropzone');
+    const fi = document.getElementById('media-file-input');
+    dz.addEventListener('click', (e) => {
       if (e.target.closest('#media-remove-btn')) return;
-      fileInput.click();
+      fi.click();
     });
-    dropzone.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        fileInput.click();
-      }
+    dz.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fi.click(); }
     });
-    fileInput.addEventListener('change', (e) => handleSelectedMedia(e.target.files?.[0]));
-    dropzone.addEventListener('dragover', (e) => {
+    fi.addEventListener('change', (e) => handleSelectedMedia(e.target.files?.[0]));
+    dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('is-dragover'); });
+    dz.addEventListener('dragleave', () => dz.classList.remove('is-dragover'));
+    dz.addEventListener('drop', (e) => {
       e.preventDefault();
-      dropzone.classList.add('is-dragover');
-    });
-    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('is-dragover'));
-    dropzone.addEventListener('drop', (e) => {
-      e.preventDefault();
-      dropzone.classList.remove('is-dragover');
+      dz.classList.remove('is-dragover');
       handleSelectedMedia(e.dataTransfer?.files?.[0]);
     });
     document.getElementById('media-remove-btn').addEventListener('click', (e) => {
@@ -483,10 +527,7 @@
   }
 
   async function init() {
-    document.getElementById('today-label').textContent = new Date()
-      .toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
     wireEvents();
-
     try {
       const resp = await fetch('catalog/index.json', { cache: 'no-store' });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -496,9 +537,9 @@
       console.error('Failed to load catalog:', err);
       state.tweaks = [];
     }
-
-    renderTabs();
-    renderGrid();
+    renderFilters();
+    renderLibrary();
+    renderUpdates();
 
     if (location.hash.startsWith('#tweak/')) {
       openDetail(decodeURIComponent(location.hash.slice('#tweak/'.length)));

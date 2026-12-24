@@ -2,27 +2,24 @@
   "id": "holiday-season",
   "issue": 1,
   "name": "Holiday Season",
-  "tagline": "Snowfall and interactive snowballs for your new tab page.",
-  "description": "Brings quiet falling snow to Dia's new tab page. Snow settles softly along the top of the search box and along the bottom edge of the window, and you can sweep through the drift, roll snowballs, and stack snowmen with your cursor. It hides automatically when you switch tabs or open a menu.",
+  "headline": "Snowfall for\nyour new tab",
+  "tagline": "Quiet falling snow and drifts along your new tab page.",
+  "description": "Brings quiet falling snow to Dia's new tab page. Snow settles softly along the top of the search box and along the bottom edge of the window, and you can sweep through the drift, roll snowballs, and stack snowmen with your cursor. It steps aside whenever you switch tabs or open a menu.",
   "author": "jinanshm",
-  "authorUrl": "https://github.com/jinanshm",
   "version": "1.0.0",
   "date": "2026-12-24",
-  "abiVersion": 1,
-  "format": "zip",
   "tags": ["experimental", "official", "visual"],
   "featured": true,
   "sourceFolder": "tweaks/HolidaySeason",
   "downloadUrl": "downloads/holiday-season.zip",
-  "sourceUrl": "https://github.com/jinanshm/DiaTune-ups/tree/gh-pages/tweaks/HolidaySeason",
   "previewMedia": "",
-  "palette": "winter",
+  "palette": "sunshine",
   "installNote": "diatweaks local add path\\to\\holiday-season.zip",
   "changelog": [
     {
       "version": "1.0.0",
       "date": "2026-12-24",
-      "notes": "Initial release with smooth tab switching, menu awareness, and light background performance."
+      "notes": "Smooth tab switching, menu awareness, and light background performance."
     }
   ]
 }

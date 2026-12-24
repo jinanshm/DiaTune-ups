@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validate catalog/tweaks/*.json entries strictly as data (stdlib only)."""
+"""Validate catalog/tweaks/*.json entries strictly as data (repo-only policy, stdlib only)."""
 
 from __future__ import annotations
 
@@ -14,11 +14,11 @@ TWEAKS_DIR = ROOT / "catalog" / "tweaks"
 MEDIA_DIR = ROOT / "media"
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$")
+FOLDER_RE = re.compile(r"^tweaks/[A-Za-z0-9_-]+$")
 AUTHOR_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
 SEMVER_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$")
 DATE_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 
-ALLOWED_FORMATS = {"dll", "source", "zip", "cpp"}
 STATUS_TAGS = {"stable", "beta", "experimental", "deprecated"}
 ALLOWED_TAGS = STATUS_TAGS | {
     "official",
@@ -30,7 +30,7 @@ ALLOWED_TAGS = STATUS_TAGS | {
     "window",
     "utility",
 }
-ALLOWED_PALETTES = {"winter", "lavender", "warm", "sage", "rose", "paper"}
+ALLOWED_PALETTES = {"sunshine", "mist", "twilight", "creamsicle", "grapefruit", "stone"}
 ALLOWED_MEDIA_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".webm"}
 VIDEO_EXTS = {".mp4", ".webm"}
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -40,36 +40,32 @@ ALLOWED_KEYS = {
     "id",
     "issue",
     "name",
+    "headline",
     "tagline",
     "description",
     "author",
-    "authorUrl",
     "version",
     "date",
-    "abiVersion",
-    "format",
     "tags",
     "featured",
-    "downloadUrl",
     "sourceFolder",
-    "sourceUrl",
+    "downloadUrl",
     "previewMedia",
-    "previewImage",
     "palette",
-    "patchKeys",
     "installNote",
-    "requirements",
     "changelog",
 }
 REQUIRED_KEYS = {
     "id",
     "name",
+    "headline",
     "tagline",
     "description",
     "author",
     "version",
     "date",
     "tags",
+    "sourceFolder",
     "downloadUrl",
 }
 
@@ -84,49 +80,14 @@ def validate_date(value: str, label: str, errors: list[str]) -> None:
         errors.append(f"{label}: invalid calendar date '{value}'")
 
 
-def validate_https_url(value: str, label: str, errors: list[str], allow_empty: bool = False) -> None:
-    if allow_empty and value == "":
-        return
-    if not isinstance(value, str) or not value.startswith("https://") or any(c.isspace() for c in value):
-        errors.append(f"{label}: must be a valid https:// URL")
-
-
-def is_safe_relative(value: str, prefix: str) -> bool:
-    return (
-        isinstance(value, str)
-        and value.startswith(prefix)
-        and ".." not in value
-        and "\\" not in value
-        and not any(c.isspace() for c in value)
-    )
-
-
-def validate_media_value(value: object, label: str, errors: list[str]) -> None:
-    if not isinstance(value, str):
-        errors.append(f"{label}: must be a string")
-        return
-    if value == "":
-        return
-    if value.startswith("https://"):
-        if any(c.isspace() for c in value):
-            errors.append(f"{label}: URL must not contain spaces")
-        return
-    if is_safe_relative(value, "media/"):
-        ext = Path(value).suffix.lower()
-        if ext not in ALLOWED_MEDIA_EXTS:
-            errors.append(f"{label}: unsupported file type '{ext}' (allowed: {sorted(ALLOWED_MEDIA_EXTS)})")
-        return
-    errors.append(f"{label}: must be empty, an https:// URL, or a relative media/ path")
-
-
-def validate_entry(data: object, expected_id: str | None = None) -> list[str]:
+def validate_entry(data: object, expected_id: str | None = None, check_source_exists: bool = False) -> list[str]:
     errors: list[str] = []
     if not isinstance(data, dict):
         return ["entry must be a JSON object"]
 
     extra = set(data.keys()) - ALLOWED_KEYS
     if extra:
-        errors.append(f"unexpected field(s): {', '.join(sorted(extra))}")
+        errors.append(f"unexpected field(s): {', '.join(sorted(extra))} (external URLs are not permitted)")
 
     missing = REQUIRED_KEYS - set(data.keys())
     if missing:
@@ -143,7 +104,7 @@ def validate_entry(data: object, expected_id: str | None = None) -> list[str]:
         if not isinstance(issue, int) or isinstance(issue, bool) or issue < 1:
             errors.append("issue: must be a positive integer")
 
-    for field, lo, hi in (("name", 2, 64), ("tagline", 8, 140), ("description", 20, 2000)):
+    for field, lo, hi in (("name", 2, 64), ("headline", 4, 48), ("tagline", 8, 140), ("description", 20, 2000)):
         val = data.get(field)
         if not isinstance(val, str) or not (lo <= len(val.strip()) <= hi):
             errors.append(f"{field}: must be a string between {lo} and {hi} characters")
@@ -152,22 +113,11 @@ def validate_entry(data: object, expected_id: str | None = None) -> list[str]:
     if not isinstance(author, str) or not AUTHOR_RE.match(author):
         errors.append("author: must be a valid GitHub username")
 
-    if "authorUrl" in data:
-        validate_https_url(data["authorUrl"], "authorUrl", errors)
-
     ver = data.get("version")
     if not isinstance(ver, str) or not SEMVER_RE.match(ver):
         errors.append("version: must be semver (e.g. 1.0.0)")
 
     validate_date(data.get("date", ""), "date", errors)
-
-    if "abiVersion" in data:
-        abi = data["abiVersion"]
-        if not isinstance(abi, int) or isinstance(abi, bool) or abi < 1:
-            errors.append("abiVersion: must be an integer >= 1")
-
-    if "format" in data and data["format"] not in ALLOWED_FORMATS:
-        errors.append(f"format: must be one of {sorted(ALLOWED_FORMATS)}")
 
     tags = data.get("tags")
     if not isinstance(tags, list) or not (1 <= len(tags) <= 6):
@@ -184,34 +134,37 @@ def validate_entry(data: object, expected_id: str | None = None) -> list[str]:
     if "featured" in data and not isinstance(data["featured"], bool):
         errors.append("featured: must be a boolean")
 
+    # Strict repo-only policy: source must live inside tweaks/<Folder>/ in this repo.
+    sf = data.get("sourceFolder", "")
+    if not isinstance(sf, str) or not FOLDER_RE.match(sf):
+        errors.append("sourceFolder: must be 'tweaks/<FolderName>' inside this repository")
+    elif check_source_exists:
+        src_path = (ROOT / sf).resolve()
+        if not src_path.is_dir() or ROOT.resolve() not in src_path.parents:
+            errors.append(f"sourceFolder '{sf}' does not exist in this repository")
+
+    # downloadUrl must point strictly to the CI-packaged archive for this id.
     dl = data.get("downloadUrl", "")
-    if not (isinstance(dl, str) and (dl.startswith("https://") or (is_safe_relative(dl, "downloads/") and dl.endswith(".zip")))):
-        errors.append("downloadUrl: must be an https:// URL or relative downloads/<id>.zip path")
+    expected_dl = f"downloads/{tid}.zip" if isinstance(tid, str) else ""
+    if dl != expected_dl:
+        errors.append(f"downloadUrl: must be '{expected_dl}' (external download links are disallowed)")
 
-    if "sourceFolder" in data:
-        sf = data["sourceFolder"]
-        if not (is_safe_relative(sf, "tweaks/") and len(sf) > len("tweaks/")):
-            errors.append("sourceFolder: must be a relative tweaks/<Folder> path")
-
-    if "sourceUrl" in data:
-        validate_https_url(data["sourceUrl"], "sourceUrl", errors, allow_empty=True)
-
+    # previewMedia must be empty or a local uploaded image/video inside media/<id>.<ext>.
     if "previewMedia" in data:
-        validate_media_value(data["previewMedia"], "previewMedia", errors)
-    if "previewImage" in data:
-        validate_media_value(data["previewImage"], "previewImage", errors)
+        pm = data["previewMedia"]
+        if not isinstance(pm, str):
+            errors.append("previewMedia: must be a string")
+        elif pm != "":
+            ext = Path(pm).suffix.lower()
+            expected_prefix = f"media/{tid}." if isinstance(tid, str) else "media/"
+            if not pm.startswith(expected_prefix) or ".." in pm or "/" in pm[len("media/"):] or ext not in ALLOWED_MEDIA_EXTS:
+                errors.append(f"previewMedia: must be empty or 'media/{tid}.(png|jpg|jpeg|webp|gif|mp4|webm)' (no external URLs)")
 
     if "palette" in data and data["palette"] not in ALLOWED_PALETTES:
         errors.append(f"palette: must be one of {sorted(ALLOWED_PALETTES)}")
 
-    if "patchKeys" in data:
-        pk = data["patchKeys"]
-        if not isinstance(pk, list) or not all(isinstance(k, str) and 1 <= len(k) <= 64 for k in pk):
-            errors.append("patchKeys: must be an array of non-empty strings")
-
-    for opt_field, max_len in (("installNote", 300), ("requirements", 240)):
-        if opt_field in data and (not isinstance(data[opt_field], str) or len(data[opt_field]) > max_len):
-            errors.append(f"{opt_field}: must be a string <= {max_len} characters")
+    if "installNote" in data and (not isinstance(data["installNote"], str) or len(data["installNote"]) > 240):
+        errors.append("installNote: must be a string <= 240 characters")
 
     if "changelog" in data:
         cl = data["changelog"]
@@ -253,7 +206,8 @@ def validate_media_dir() -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    paths = [Path(p) for p in argv[1:]] if len(argv) > 1 else sorted(TWEAKS_DIR.glob("*.json"))
+    is_full = len(argv) <= 1
+    paths = sorted(TWEAKS_DIR.glob("*.json")) if is_full else [Path(p) for p in argv[1:]]
     all_ok = True
     seen_ids: dict[str, Path] = {}
     seen_issues: dict[int, Path] = {}
@@ -271,7 +225,7 @@ def main(argv: list[str]) -> int:
             continue
 
         expected_id = path.stem if path.parent.resolve() == TWEAKS_DIR.resolve() else None
-        errs = validate_entry(data, expected_id=expected_id)
+        errs = validate_entry(data, expected_id=expected_id, check_source_exists=is_full)
 
         if isinstance(data, dict):
             tid = data.get("id")
@@ -295,7 +249,7 @@ def main(argv: list[str]) -> int:
         else:
             print(f"OK {path.name}")
 
-    if len(argv) <= 1:
+    if is_full:
         for me in validate_media_dir():
             all_ok = False
             print(f"ERROR {me}", file=sys.stderr)

@@ -183,6 +183,13 @@ def main() -> int:
             continue
 
         errs = validate_entry(data, expected_id=stem)
+        # Verify the referenced sourceFolder actually has files included in this PR or base branch.
+        sf = data.get("sourceFolder", "") if isinstance(data, dict) else ""
+        if isinstance(sf, str) and sf.startswith("tweaks/"):
+            in_pr = any(pf.get("filename", "").startswith(sf + "/") and pf.get("status") != "removed" for pf in files)
+            in_base = (ROOT / sf).is_dir()
+            if not in_pr and not in_base:
+                errs.append(f"sourceFolder '{sf}/' must be submitted in this PR (external links are not allowed)")
         if errs:
             for e in errs:
                 validation_errors.append(f"`{filename}`: {e}")
@@ -307,11 +314,12 @@ def main() -> int:
     entry_lines = []
     for e in parsed_entries:
         tags_str = ", ".join(f"`{t}`" for t in e.get("tags", []))
-        src_line = f" | [Source]({e['sourceUrl']})" if e.get("sourceUrl") else ""
+        media_str = f"`{e['previewMedia']}`" if e.get("previewMedia") else "_none_"
         entry_lines.append(
-            f"- **{e['name']}** (`{e['id']}`) v{e['version']} · `{e['format']}` · ABI v{e['abiVersion']}\n"
-            f"  - Tags: {tags_str}\n"
-            f"  - Links: [Download]({e['downloadUrl']}){src_line}\n"
+            f"- **{e['name']}** (`{e['id']}`) v{e['version']}\n"
+            f"  - Status/Tags: {tags_str}\n"
+            f"  - Source folder (in PR): `{e['sourceFolder']}/`\n"
+            f"  - Preview media: {media_str}\n"
             f"  - Summary: {e['tagline']}"
         )
     entries_md = "\n".join(entry_lines) if entry_lines else "_No `catalog/tweaks/*.json` file detected in this PR._"
@@ -323,9 +331,9 @@ def main() -> int:
         f"{entries_md}\n\n"
         f"{status_md}\n\n"
         f"**Review checklist**\n"
-        f"- [ ] Download & source links are trustworthy and match the author\n"
-        f"- [ ] Tags (`stable` / `beta` / `experimental` / `deprecated`) accurately reflect maturity\n"
-        f"- [ ] Entry matches the Dia Tune-ups ABI and store guidelines\n"
+        f"- [ ] All tweak source files under `tweaks/` have been reviewed\n"
+        f"- [ ] Uploaded preview image/video in `media/` is safe and accurate\n"
+        f"- [ ] Status tag (`stable` / `beta` / `experimental` / `deprecated`) matches maturity\n"
     )
     upsert_comment(api_base, token, pr_number, comment_body)
 
