@@ -17,6 +17,9 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -150,13 +153,39 @@ struct Http {
     }
 
     bool Open(int port) {
-        session = WinHttpOpen(L"DiaTweaks", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+        // Fast 50ms TCP probe on loopback so a closed DevTools port never
+        // stalls the worker thread for seconds.
+        WSADATA wsa{};
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) {
+            SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            if (s != INVALID_SOCKET) {
+                u_long nb = 1;
+                ioctlsocket(s, FIONBIO, &nb);
+                sockaddr_in addr{};
+                addr.sin_family = AF_INET;
+                addr.sin_port = htons(static_cast<u_short>(port));
+                addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+                int r = ::connect(s, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+                bool up = (r == 0);
+                if (!up && WSAGetLastError() == WSAEWOULDBLOCK) {
+                    fd_set wfds;
+                    FD_ZERO(&wfds);
+                    FD_SET(s, &wfds);
+                    timeval tv{0, 50000}; // 50ms
+                    up = select(0, nullptr, &wfds, nullptr, &tv) > 0;
+                }
+                closesocket(s);
+                if (!up) return false;
+            }
+        }
+
+        session = WinHttpOpen(L"DiaTweaks", WINHTTP_ACCESS_TYPE_NO_PROXY,
                                WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
         if (!session) return false;
 
         // A request to a port nobody is listening on must fail quickly
         // rather than wait out the default timeouts.
-        WinHttpSetTimeouts(session, 3000, 3000, 3000, 3000);
+        WinHttpSetTimeouts(session, 500, 500, 1000, 1000);
 
         connect = WinHttpConnect(session, L"127.0.0.1", static_cast<INTERNET_PORT>(port), 0);
         return connect != nullptr;
@@ -714,6 +743,220 @@ std::string SendToPage(int port, const std::wstring& webSocketDebuggerUrl,
     }
 
     return SendOn(socket, method, params, sessionId);
+}
+
+namespace {
+
+// A browser connection kept open for one page target. Emulation overrides
+// live on the attached session, so the socket must stay open for the
+// override to persist; closing it (map erase/destruction) ends the session.
+struct HeldSession {
+    std::unique_ptr<Socket> socket;
+    std::string sessionId;
+    int scheme = -1;
+};
+
+std::mutex g_heldMx;
+std::map<std::wstring, HeldSession> g_heldSessions;
+
+bool SendEmulation(HeldSession& held, int scheme) {
+    const char* params = (scheme == 1)
+                             ? "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"light\"}]}"
+                             : (scheme == 2)
+                                   ? "{\"features\":[{\"name\":\"prefers-color-scheme\",\"value\":\"dark\"}]}"
+                                   : "{\"features\":[]}";
+    // A successful reply carries "result":{}; empty means error/timeout.
+    std::string reply = SendOn(*held.socket, "Emulation.setEmulatedMedia", params, held.sessionId);
+    return !reply.empty();
+}
+
+}  // namespace
+
+bool SetEmulatedColorSchemePinned(int port, const std::wstring& targetId, int scheme) {
+    std::lock_guard<std::mutex> lock(g_heldMx);
+    auto it = g_heldSessions.find(targetId);
+    if (it != g_heldSessions.end() && it->second.scheme == scheme) return true;
+    if (it == g_heldSessions.end() && scheme == 0) return true;
+
+    if (it == g_heldSessions.end()) {
+        Connection connection = Connect(port);
+        if (!connection.connected) return false;
+
+        std::string host;
+        int browserPort = 0;
+        std::string path;
+        if (!SplitWsUrl(connection.webSocketDebuggerUrl, host, browserPort, path)) return false;
+
+        auto socket = std::make_unique<Socket>();
+        if (!socket->ConnectTo(host, browserPort, path, "")) return false;
+
+        std::string attach = "{\"targetId\":\"" + JsonEscape(targetId) + "\",\"flatten\":true}";
+        std::string reply = SendOn(*socket, "Target.attachToTarget", attach, "");
+        std::string sessionId = JsonValue(reply, "sessionId");
+        if (sessionId.empty()) return false;
+
+        HeldSession held;
+        held.socket = std::move(socket);
+        held.sessionId = sessionId;
+        held.scheme = -1;
+        it = g_heldSessions.emplace(targetId, std::move(held)).first;
+    }
+
+    if (!SendEmulation(it->second, scheme)) {
+        g_heldSessions.erase(it);
+        return false;
+    }
+    it->second.scheme = scheme;
+    return true;
+}
+
+void ReleaseStalePinnedSessions(const std::vector<std::wstring>& liveTargetIds) {
+    std::lock_guard<std::mutex> lock(g_heldMx);
+    for (auto it = g_heldSessions.begin(); it != g_heldSessions.end();) {
+        bool live = false;
+        for (const auto& id : liveTargetIds) {
+            if (id == it->first) {
+                live = true;
+                break;
+            }
+        }
+        if (live) {
+            ++it;
+        } else {
+            it = g_heldSessions.erase(it);
+        }
+    }
+}
+
+namespace {
+
+std::string JsonEscapeUtf8(const std::string& s) {
+    std::string out;
+    out.reserve(s.size() + 32);
+    for (unsigned char c : s) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\b': out += "\\b"; break;
+            case '\f': out += "\\f"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default:
+                if (c < 0x20) {
+                    char buf[8];
+                    sprintf_s(buf, "\\u%04x", c);
+                    out += buf;
+                } else {
+                    out += static_cast<char>(c);
+                }
+                break;
+        }
+    }
+    return out;
+}
+
+struct HeldScriptSession {
+    std::unique_ptr<Socket> socket;
+    std::string sessionId;
+    std::string scriptId;
+    uint64_t revision = 0;
+};
+
+std::mutex g_scriptMx;
+std::map<std::wstring, HeldScriptSession> g_scriptSessions;
+
+}  // namespace
+
+bool SyncDocumentScriptPinned(int port, const std::wstring& targetId,
+                              uint64_t revision,
+                              const std::string& addScript,
+                              const std::string& applyScript) {
+    std::lock_guard<std::mutex> lock(g_scriptMx);
+    auto it = g_scriptSessions.find(targetId);
+    if (it != g_scriptSessions.end() && it->second.revision == revision) return true;
+
+    if (addScript.empty()) {
+        if (it == g_scriptSessions.end()) return true;
+        if (!it->second.scriptId.empty()) {
+            std::string remParams = "{\"identifier\":\"" + JsonEscapeUtf8(it->second.scriptId) + "\"}";
+            SendOn(*it->second.socket, "Page.removeScriptToEvaluateOnNewDocument",
+                   remParams, it->second.sessionId);
+        }
+        if (!applyScript.empty()) {
+            std::string evalParams = "{\"expression\":\"" + JsonEscapeUtf8(applyScript) + "\"}";
+            SendOn(*it->second.socket, "Runtime.evaluate", evalParams, it->second.sessionId);
+        }
+        g_scriptSessions.erase(it);
+        return true;
+    }
+
+    if (it == g_scriptSessions.end()) {
+        Connection connection = Connect(port);
+        if (!connection.connected) return false;
+
+        std::string host;
+        int browserPort = 0;
+        std::string path;
+        if (!SplitWsUrl(connection.webSocketDebuggerUrl, host, browserPort, path)) return false;
+
+        auto socket = std::make_unique<Socket>();
+        if (!socket->ConnectTo(host, browserPort, path, "")) return false;
+
+        std::string attach = "{\"targetId\":\"" + JsonEscape(targetId) + "\",\"flatten\":true}";
+        std::string reply = SendOn(*socket, "Target.attachToTarget", attach, "");
+        std::string sessionId = JsonValue(reply, "sessionId");
+        if (sessionId.empty()) return false;
+
+        SendOn(*socket, "Page.enable", "{}", sessionId);
+
+        HeldScriptSession held;
+        held.socket = std::move(socket);
+        held.sessionId = sessionId;
+        it = g_scriptSessions.emplace(targetId, std::move(held)).first;
+    }
+
+    if (!it->second.scriptId.empty()) {
+        std::string remParams = "{\"identifier\":\"" + JsonEscapeUtf8(it->second.scriptId) + "\"}";
+        SendOn(*it->second.socket, "Page.removeScriptToEvaluateOnNewDocument",
+               remParams, it->second.sessionId);
+        it->second.scriptId.clear();
+    }
+
+    std::string addParams = "{\"source\":\"" + JsonEscapeUtf8(addScript) + "\"}";
+    std::string addReply = SendOn(*it->second.socket, "Page.addScriptToEvaluateOnNewDocument",
+                                  addParams, it->second.sessionId);
+    if (addReply.empty()) {
+        g_scriptSessions.erase(it);
+        return false;
+    }
+    it->second.scriptId = JsonValue(addReply, "identifier");
+
+    if (!applyScript.empty()) {
+        std::string evalParams = "{\"expression\":\"" + JsonEscapeUtf8(applyScript) + "\"}";
+        SendOn(*it->second.socket, "Runtime.evaluate", evalParams, it->second.sessionId);
+    }
+
+    it->second.revision = revision;
+    return true;
+}
+
+void ReleaseStaleScriptSessions(const std::vector<std::wstring>& liveTargetIds) {
+    std::lock_guard<std::mutex> lock(g_scriptMx);
+    for (auto it = g_scriptSessions.begin(); it != g_scriptSessions.end();) {
+        bool live = false;
+        for (const auto& id : liveTargetIds) {
+            if (id == it->first) {
+                live = true;
+                break;
+            }
+        }
+        if (live) {
+            ++it;
+        } else {
+            it = g_scriptSessions.erase(it);
+        }
+    }
 }
 
 bool PageSizeOnPage(int port, const std::wstring& webSocketDebuggerUrl,

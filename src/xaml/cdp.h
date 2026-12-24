@@ -24,6 +24,7 @@
 
 #include <windows.h>
 
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <vector>
@@ -81,6 +82,29 @@ std::string SendCommand(const std::wstring& webSocketDebuggerUrl,
 std::string SendToPage(int port, const std::wstring& webSocketDebuggerUrl,
                        const std::wstring& targetId, const std::string& method,
                        const std::string& params);
+
+// Holds a browser-level session for a page target open so per-session CDP
+// Emulation overrides persist (they are cleared when the session's
+// connection closes, which is why one-shot SendToPage calls cannot hold a
+// color-scheme override). scheme: 0 = clear override, 1 = light, 2 = dark.
+// Returns false on transport failure; the held session is dropped and the
+// caller should retry on a later tick. Intended for a single caller thread.
+bool SetEmulatedColorSchemePinned(int port, const std::wstring& targetId, int scheme);
+
+// Drops held sessions whose targets are no longer in liveTargetIds.
+void ReleaseStalePinnedSessions(const std::vector<std::wstring>& liveTargetIds);
+
+// Holds a browser-level session for a page or iframe target so
+// Page.addScriptToEvaluateOnNewDocument stays active across navigations.
+// When addScript is empty, any previously registered script is removed,
+// applyScript (cleanup JS, if non-empty) runs once, and the session is dropped.
+bool SyncDocumentScriptPinned(int port, const std::wstring& targetId,
+                              uint64_t revision,
+                              const std::string& addScript,
+                              const std::string& applyScript);
+
+// Drops held script sessions whose targets are no longer in liveTargetIds.
+void ReleaseStaleScriptSessions(const std::vector<std::wstring>& liveTargetIds);
 
 // Reads the URL of the page the user is looking at. When preferredTitle is provided,
 // it matches against the open tabs first to reliably find the active tab without lag.

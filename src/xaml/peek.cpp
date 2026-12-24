@@ -2887,6 +2887,7 @@ LRESULT CALLBACK CbtHook(int code, WPARAM wp, LPARAM lp) {
 }
 
 const ULONGLONG kLookMs = 60, kContentByMs = 1500;
+const int kMaxAligns = 12;  // tries to put the page exactly on the card before going on anyway
 bool HasContent(Peek* p, HWND page);
 
 void DiaTick() {
@@ -2951,7 +2952,18 @@ void DiaTick() {
     }
     p->aligns++;
     ULONGLONG now = GetTickCount64();
-    if (p->parked && AlignPage(p, page)) {
+    // Dia 1.8+ may not give the page the exact size asked for (a few pixels short whatever the window's
+    // size): after kMaxAligns tries it goes on as it is, clipped to the card (never waiting forever).
+    bool gaveUp = p->aligns > kMaxAligns;
+    if (p->parked && p->aligns == kMaxAligns + 1) {
+        RECT pr{}, t = p->target;
+        OffsetRect(&t, 0, kParkY);
+        if (GetWindowRect(page, &pr)) {
+            Log("peek: the page won't fit the card exactly (off by %ld,%ld,%ld,%ld): shown as it is",
+                pr.left - t.left, pr.top - t.top, pr.right - t.right, pr.bottom - t.bottom);
+        }
+    }
+    if (p->parked && (AlignPage(p, page) || gaveUp)) {
         // Past WinUI's default frame: onto the screen, still clipped to nothing, so the page draws there
         // (Dia doesn't draw a page it counts as off screen) before it's shown.
         p->parked = false;
@@ -2962,7 +2974,7 @@ void DiaTick() {
         return;
     }
     if (p->parked) return;
-    if (!AlignPage(p, page) && p->aligns <= 30) {
+    if (!AlignPage(p, page) && p->aligns <= kMaxAligns) {
         p->placedAt = 0;
         return;
     }

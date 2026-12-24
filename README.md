@@ -68,11 +68,14 @@ All changes made in the Settings tab update Dia instantly in real-time and stay 
 | Tweak Key | Title | Windows Status | Description |
 |---|---|---|---|
 | `edgeToEdge` | Edge-to-edge window | Supported | Removes the window's 1px border and margins so the page meets the window edges. |
+| `edgeToEdgeMode` | Edge-to-edge mode | Supported | Apply edge-to-edge `always`, or `fullscreen` only when maximized / fullscreen. |
 | `squareSidebarCorners` | Square window corners | Supported | Requests Windows not to round the window corners (`DWMWCP_DONOTROUND`). Requires `edgeToEdge`. |
+| `zoomOnDoubleClick` | Double-click top edge to maximize | Supported | Double-clicking the top edge of a Dia window toggles maximize and restore. |
 | `windowMaterial` | Window material | Supported | Applies backdrop materials behind tabs and sidebar: `default`, `mica`, `acrylic`, `micaalt`, or `none`. |
 | `materialTransparency` | Window material translucency | Supported | 0–100%: how much the space colour fades out while the sidebar is open. 100% leaves only the backdrop; hidden sidebar keeps the full colour. Set from the Tune-ups slider. |
 | `keepWindowsActive` | Keep display awake | Supported | Keeps the display and system awake while Dia is running. |
 | `normalLaunch` | Patch Dia however it's opened | Supported | **On by default.** Keeps tweaks active whenever Dia opens from any shortcut, pinned icon, or link. |
+| `localTweaks` | Local tweaks | Supported | **On by default.** Load custom tweak DLLs and source packages from `%LOCALAPPDATA%\DiaTweaks\local\`. |
 
 ### 2. Toolbar & Visibility
 | Tweak Key | Title | Windows Status | Description |
@@ -108,6 +111,8 @@ All changes made in the Settings tab update Dia instantly in real-time and stay 
 | `hidePinnedTabBorder` | Hide pinned tab border | Supported | Removes the border outline around pinned tabs in the sidebar. |
 | `hideTabHoverCard` | Hide tab hover card | Supported | Stops the preview card from popping up when hovering over open or pinned tabs. |
 | `profileEmoji` | Profile emoji | Supported | Displays custom emoji in place of space dots in the space switcher. |
+| `advancedColors` | Advanced theme selector | Supported | **On by default.** Adds *Advanced Colors* under Edit Profile › Customize with a Light/Dark toggle, WinUI color selector, intensity slider, and preset colors. |
+| `themeMode` | Choose your mode | Supported | Adds a Light/Dark/System mode selector under Settings › Tabs › Window appearance that switches Dia's native Windows theme for this browser only without changing your system theme. |
 
 ### 5. Page & Search
 | Tweak Key | Title | Windows Status | Description |
@@ -115,9 +120,13 @@ All changes made in the Settings tab update Dia instantly in real-time and stay 
 | `peek` | Peek link preview | Supported | Preview links in floating cards without navigating away from the current tab. |
 | `peekTrigger` | Peek trigger shortcut | Supported | How Peek opens: `shift` (Shift+click), `hold` (Hold on link), `ctrlShift`, or `alt`. |
 | `peekAnimation` | Peek animation style | Supported | How the card flies in and out: `genie`, `easeInOut`, or `zoom`. |
+| `peekExpand` | Peek open as tab | Supported | How a Peek card becomes a tab: `blend`, `dissolve`, `moveFirst`, or `snap`. |
+| `ctrlSpaces` | Switch spaces with Ctrl+1-9 | Supported | Swaps Ctrl+1-9 and Alt+1-9 so Ctrl+1-9 switches spaces and Alt+1-9 switches tabs. |
+| `undoCloseTab` | Undo closing a tab with Ctrl+Z | Supported | Pressing Ctrl+Z right after closing a tab reopens it, until you type or click. |
 | `hideLinkAddress` | Hide link address | Supported | Hides the hover URL preview bubble at the bottom corner of the window. |
 | `hideHistorySuggestions` | Hide history suggestions | Supported | Keeps visited pages and past searches out of address and command bar suggestions. Searching, Chat, search suggestions and open tabs still show; browsing history itself is untouched. |
 | `arcPinnedTabs` | Arc pinned tabs | Supported | On hover, a pinned tab that left its pinned page shows a minus to return it; one still on its page shows a close button, matching Arc. |
+| `arcBoosts` | Arc Boosts | Supported | Customize any website's colors, brightness/contrast/saturation, fonts, size, case, zap elements, and custom CSS/JS from the address bar. |
 | `cleanSearchBox` | Clean search box | Supported | Streamlines the New Tab and Command Bar (`Ctrl+T` / `Ctrl+L`) into a clean single-line input. |
 | `newTabPainting` | Daily painting wallpaper | Supported | Displays the Daily Brief's curated fine art of the day as New Tab wallpaper with caption metadata. |
 | `dontPopUpDownloads` | Don't pop up downloads | Supported | Stops the downloads list from automatically opening on every download. |

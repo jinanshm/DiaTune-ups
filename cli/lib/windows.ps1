@@ -198,7 +198,9 @@ function Set-TweakedWindow {
 
     # DWM colour sentinels are DWORDs. As signed Int32 they are -2
     # (DWMWA_COLOR_NONE, 0xFFFFFFFE) and -1 (DWMWA_COLOR_DEFAULT, 0xFFFFFFFF).
-    $targetBorder = if ($EdgeToEdge) { -2 } else { -1 }
+    $matLower = if ($WindowMaterial) { $WindowMaterial.ToLowerInvariant() } else { 'default' }
+    $materialOn = $matLower -notin @('', 'default', 'none')
+    $targetBorder = if ($EdgeToEdge -or $materialOn) { -2 } else { -1 }
 
     # DWMWCP_DONOTROUND (1) when SquareCorners is requested,
     # DWMWCP_ROUND (2) to explicitly preserve/restore Windows 11 rounded corners.

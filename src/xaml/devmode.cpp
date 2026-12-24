@@ -1010,6 +1010,9 @@ struct RowOnScreen {
     double width = 0;
     double height = 0;
     bool selected = false;
+    // True for the horizontal tab strip at the top of the window: it is hosted
+    // against the title area, while sidebar rows start below the New Tab button.
+    bool topStrip = false;
 };
 
 bool IsTabContainerAncestor(InstanceHandle handle) {
@@ -1491,6 +1494,7 @@ enum Tool {
     kConsole,           // Terminal / console (\uE756)
     kNetwork,           // Globe / network (\uE774)
     kInspect,           // Target / scope / inspect (\uE81D)
+    kHardReload,        // Hard reload bypassing cache (\uE72C)
     kExtensions,        // Puzzle / extensions (\uEA86)
     kToolCount,
 };
@@ -1728,18 +1732,8 @@ DWORD WINAPI DevToolsWorker(LPVOID param) {
         }
 
         if (pair.devTools) {
-            RECT rc{};
-            GetWindowRect(pair.devTools, &rc);
-            POINT ptOriginal;
-            GetCursorPos(&ptOriginal);
-
-            // Click Button 1 (Inspect Element) at rc.left + 38, rc.top + 14
-            SetCursorPos(rc.left + 38, rc.top + 14);
-            mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
-            Sleep(15);
-            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
-            Sleep(20);
-            SetCursorPos(ptOriginal.x, ptOriginal.y);
+            FocusDevTools(pair.devTools);
+            SendCtrlShiftKey('C');
         }
 
         // Also enable node inspect mode via CDP
@@ -1765,18 +1759,8 @@ DWORD WINAPI DevToolsWorker(LPVOID param) {
         }
 
         if (pair.devTools) {
-            RECT rc{};
-            GetWindowRect(pair.devTools, &rc);
-            POINT ptOriginal;
-            GetCursorPos(&ptOriginal);
-
-            // Click Button 2 (Toggle Device Toolbar) at rc.left + 76, rc.top + 14
-            SetCursorPos(rc.left + 76, rc.top + 14);
-            mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
-            Sleep(15);
-            mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
-            Sleep(20);
-            SetCursorPos(ptOriginal.x, ptOriginal.y);
+            FocusDevTools(pair.devTools);
+            SendCtrlShiftKey('M');
         }
     }
 
@@ -2562,6 +2546,7 @@ const wchar_t* ToolGlyph(Tool tool) {
         case kConsole:         return L"\uE756"; // Terminal >_
         case kNetwork:         return L"\uE774"; // Globe
         case kInspect:         return L"\uE81D"; // Target / Crosshairs
+        case kHardReload:      return L"\uE72C"; // Refresh / Hard reload
         case kExtensions:      return L"\uEA86"; // Real Puzzle Piece
         default:               return L"\uE713";
     }
@@ -2575,6 +2560,7 @@ const wchar_t* ToolTipText(Tool tool) {
         case kConsole:         return L"Console (Ctrl+Shift+J)";
         case kNetwork:         return L"Network";
         case kInspect:         return L"Inspect Element";
+        case kHardReload:      return L"Hard reload (bypass cache)";
         case kExtensions:      return L"Extensions";
         default:               return L"";
     }
@@ -2602,6 +2588,15 @@ void RunTool(Tool tool) {
         case kInspect:
             OpenDevTools("elements");
             break;
+        case kHardReload: {
+            PageTarget pt = CurrentPageTarget();
+            if (!pt.id.empty()) {
+                Cdp::SendToPage(pt.port, pt.socket, pt.id, "Page.reload", "{\"ignoreCache\":true}");
+            } else {
+                SendCtrlShiftKey('R');
+            }
+            break;
+        }
         case kExtensions:
             ShowExtensions();
             break;
@@ -4065,6 +4060,11 @@ void Tick() {
     static std::wstring s_lastTabTitleKey;
     static bool s_haveLastTabTitle = false;
     std::wstring tabKey = titleKey(tabTitle);
+    // Peek's preview window is titled "Dia"; ignore it so opening Peek never
+    // tricks Developer Mode into thinking the active tab switched.
+    if (tabKey == L"dia") {
+        return;
+    }
     // The very first title is not a tab switch. Treating it as one made the
     // developer UI hide itself for the grace period right after attaching.
     if (s_haveLastTabTitle && !tabKey.empty() && tabKey != s_lastTabTitleKey) {

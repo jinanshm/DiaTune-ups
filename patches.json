@@ -11,6 +11,21 @@
       "mechanism": "border"
     },
     {
+      "key": "edgeToEdgeMode",
+      "order": 15,
+      "title": "Edge-to-edge mode",
+      "detail": "Apply edge-to-edge always, or only when the window is maximized / fullscreen.",
+      "requires": "edgeToEdge",
+      "type": "choice",
+      "default": "always",
+      "options": [
+        { "value": "always", "label": "Always" },
+        { "value": "fullscreen", "label": "Fullscreen only" }
+      ],
+      "supported": true,
+      "mechanism": "border"
+    },
+    {
       "key": "squareSidebarCorners",
       "order": 20,
       "title": "Square window corners",
@@ -120,6 +135,22 @@
       "mechanism": "xaml"
     },
     {
+      "key": "peekExpand",
+      "order": 54,
+      "title": "Peek open as tab",
+      "detail": "How a Peek card becomes a tab: Blend, Dissolve, Move first, or Snap.",
+      "type": "choice",
+      "default": "blend",
+      "options": [
+        { "value": "blend", "label": "Blend" },
+        { "value": "dissolve", "label": "Dissolve" },
+        { "value": "moveFirst", "label": "Move first" },
+        { "value": "snap", "label": "Snap" }
+      ],
+      "supported": true,
+      "mechanism": "xaml"
+    },
+    {
       "key": "hideTrafficLights",
       "order": 55,
       "title": "Hide window controls",
@@ -166,6 +197,15 @@
       "order": 73,
       "title": "Profile emoji",
       "detail": "Show an emoji in place of each space's dot in the space switcher. Choose them in Settings › Profiles.",
+      "supported": true,
+      "mechanism": "xaml"
+    },
+    {
+      "key": "advancedColors",
+      "order": 73.5,
+      "title": "Advanced theme selector",
+      "detail": "Adds \"Advanced Colors\" under Edit Profile › Customize with a Light/Dark switch, WinUI color selector, intensity slider, and preset colors.",
+      "defaultOn": true,
       "supported": true,
       "mechanism": "xaml"
     },
@@ -340,6 +380,14 @@
       "mechanism": "xaml"
     },
     {
+      "key": "arcBoosts",
+      "order": 104.8,
+      "title": "Arc Boosts",
+      "detail": "Customize any website's colors, brightness/contrast/saturation, fonts, size, case, zap elements, and custom CSS/JS — just like Arc Boosts.",
+      "supported": true,
+      "mechanism": "xaml"
+    },
+    {
       "key": "hideHistorySuggestions",
       "order": 105.5,
       "title": "Hide history suggestions",
@@ -359,16 +407,16 @@
     {
       "key": "segoeUiVariable",
       "order": 107,
-      "title": "Force Segoe UI Variable font",
-      "detail": "Use Windows 11's Segoe UI Variable font for web pages and UI instead of system-ui.",
+      "title": "Force Segoe UI Variable Display",
+      "detail": "Replaces Segoe UI, Segoe UI Variable, system-ui, and sans-serif with Segoe UI Variable Display across Dia's UI and websites.",
       "supported": true,
       "mechanism": "xaml"
     },
     {
       "key": "notoEmoji",
       "order": 108,
-      "title": "Noto emoji font",
-      "detail": "Draw emoji in Dia's interface with Noto instead of Segoe UI Emoji. Install Noto Color Emoji (or Noto Emoji) first; only elements that show an emoji are changed.",
+      "title": "Noto emoji font everywhere",
+      "detail": "Use Noto Color Emoji (or Noto Emoji) instead of Segoe UI Emoji across Dia's entire UI and websites. Install the font first.",
       "supported": true,
       "mechanism": "xaml"
     },
@@ -376,12 +424,60 @@
       "key": "notoEmojiFont",
       "order": 109,
       "title": "Emoji font family",
-      "detail": "Which Noto family to stack in front of Dia's fonts: Noto Color Emoji for colour, or Noto Emoji for monochrome outlines.",
+      "detail": "Which Noto family to use across Dia's UI and websites: Noto Color Emoji for colour, or Noto Emoji for monochrome outlines.",
       "type": "choice",
       "default": "notoColor",
       "options": [
         { "value": "notoColor", "label": "Noto Color Emoji" },
         { "value": "notoMono", "label": "Noto Emoji" }
+      ],
+      "supported": true,
+      "mechanism": "xaml"
+    },
+    {
+      "key": "ctrlSpaces",
+      "order": 110,
+      "title": "Switch spaces with Ctrl+1-9",
+      "detail": "Swap Ctrl+1-9 and Alt+1-9 so Ctrl+1-9 switches spaces and Alt+1-9 switches tabs.",
+      "supported": true,
+      "mechanism": "xaml"
+    },
+    {
+      "key": "undoCloseTab",
+      "order": 111,
+      "title": "Undo closing a tab with Ctrl+Z",
+      "detail": "Press Ctrl+Z right after closing a tab to reopen it, until you type or click.",
+      "supported": true,
+      "mechanism": "xaml"
+    },
+    {
+      "key": "zoomOnDoubleClick",
+      "order": 112,
+      "title": "Double-click top edge to maximize",
+      "detail": "Double-clicking the top edge of a Dia window toggles maximize and restore.",
+      "supported": true,
+      "mechanism": "xaml"
+    },
+    {
+      "key": "localTweaks",
+      "order": 113,
+      "title": "Local tweaks",
+      "detail": "Load custom tweak DLLs and source packages from your local tweaks folder.",
+      "defaultOn": true,
+      "supported": true,
+      "mechanism": "xaml"
+    },
+    {
+      "key": "themeMode",
+      "order": 114,
+      "title": "Choose your mode",
+      "detail": "Switch Dia's native light or dark theme without changing your Windows system theme.",
+      "type": "choice",
+      "default": "system",
+      "options": [
+        { "value": "system", "label": "System" },
+        { "value": "light", "label": "Light" },
+        { "value": "dark", "label": "Dark" }
       ],
       "supported": true,
       "mechanism": "xaml"

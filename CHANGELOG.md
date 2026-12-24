@@ -7,8 +7,10 @@ All notable changes to **DiaTweaks (Dia Tune-ups) for Windows** will be document
 ### Fixed
 - **Patching at sign-in works again.** The background watcher is now `diatweaks-watch.exe` and the injector is `diatweaks-loader.exe`. On some PCs, security software silently intercepts the old `diatweaks-agent.exe` and `diatweaks-inject.exe` file names, so the watcher exited without running and Dia was never patched. The sign-in shortcut is rewritten to the new helper the next time tweaks are applied.
 - **No console window at sign-in.** The watcher is a windowless helper, so no CMD/PowerShell window pops up and stays open.
+- **Morning Brief no longer turns the screen grey-black.** The dark scrim drawn over the New Tab wallpaper is stepped aside while Dia shows the Morning Brief preview popup, so the popup shows the wallpaper instead of a flat black wash behind it.
 
 ### Changed
+- **Profile/chrome colour follows the space in the top tab layout.** With no `SidebarFloatingTint` present, the window material tint now falls back to the strongest local space colour (the space dots and the tab-strip chrome) instead of the Windows accent, so the chrome next to the coloured Dia logo stays in tune with the active space.
 - **Developer-mode tab mark appears in the top tab layout.** The mark now finds tab rows in both the sidebar (`RowsPanel`) and the top tab strip (`TabList*` / `TabStrip*`), matches the active tab by its on-screen centre instead of Y only, and spans the row's grid cell so the yellow-on-black dashed outline surrounds the whole tab.
 - **Profile emojis stay in the sidebar** with the same behaviour as 1.1.4: the custom emoji row is used only while Dia's sidebar is open, and the native space switcher is left alone otherwise.
 

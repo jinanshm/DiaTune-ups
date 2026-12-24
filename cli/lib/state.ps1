@@ -38,6 +38,7 @@ $script:XamlKeys = @(
     'hideTabHoverCard',
     'hideLinkAddress',
     'arcPinnedTabs',
+    'arcBoosts',
     'hideHistorySuggestions',
     'translucentSidebar',
     'sidebarGrain',
@@ -45,6 +46,7 @@ $script:XamlKeys = @(
     'toolbarColor',
     'dontPopUpDownloads',
     'profileEmoji',
+    'advancedColors',
     'pinnedExtensions',
     'showToolbarWithSidebar',
     'showToolbarOnNewTab',
@@ -56,7 +58,11 @@ $script:XamlKeys = @(
     'squareSidebarCorners',
     'normalLaunch',
     'segoeUiVariable',
-    'notoEmoji'
+    'notoEmoji',
+    'ctrlSpaces',
+    'undoCloseTab',
+    'zoomOnDoubleClick',
+    'localTweaks'
 )
 $script:XamlInjected = @{}
 $script:Manifest = $null
@@ -145,6 +151,42 @@ function Read-Manifest {
         }
     }
 
+    # Merge any local tweaks registered in local-state.json
+    $localStatePath = Join-Path $script:StateDir 'local-state.json'
+    try {
+        if (Test-Path -LiteralPath $localStatePath -ErrorAction Stop) {
+            $usedOrders = @{}
+            $maxOrder = 0
+            foreach ($p in $patches) {
+                if ($null -ne $p.order) {
+                    $usedOrders[[int]$p.order] = $true
+                    if ([int]$p.order -gt $maxOrder) { $maxOrder = [int]$p.order }
+                }
+            }
+            $localState = Get-Content -LiteralPath $localStatePath -Raw -Encoding UTF8 | ConvertFrom-Json
+            foreach ($item in @($localState.items)) {
+                if ($item.status -notin @('loaded', 'ready')) { continue }
+                foreach ($lp in @($item.patches)) {
+                    if (-not $lp.key -or $keys.ContainsKey($lp.key)) { continue }
+                    $keys[$lp.key] = $true
+                    if (-not ($script:XamlKeys -contains $lp.key)) {
+                        $script:XamlKeys += $lp.key
+                    }
+                    if ($null -eq $lp.order -or $usedOrders.ContainsKey([int]$lp.order)) {
+                        $maxOrder++
+                        $lp | Add-Member -NotePropertyName 'order' -NotePropertyValue $maxOrder -Force
+                    }
+                    $usedOrders[[int]$lp.order] = $true
+                    if ([int]$lp.order -gt $maxOrder) { $maxOrder = [int]$lp.order }
+                    $lp | Add-Member -NotePropertyName 'mechanism' -NotePropertyValue 'xaml' -Force
+                    $lp | Add-Member -NotePropertyName 'local' -NotePropertyValue $true -Force
+                    $patches += $lp
+                }
+            }
+            $data.patches = $patches
+        }
+    } catch {}
+
     $script:Manifest = $data
     return $script:Manifest
 }
@@ -190,6 +232,7 @@ function Get-DefaultState {
     $state['sidebarGrainSoftness'] = 0
     $state['newTabPaintingTint'] = 67
     $state['materialTransparency'] = 100
+    $state['materialBlur'] = 50
     return $state
 }
 
@@ -232,8 +275,14 @@ function Read-State {
     if ($null -ne $data.tweaks.materialTransparency) {
         $state['materialTransparency'] = [int]$data.tweaks.materialTransparency
     }
+    if ($null -ne $data.tweaks.materialBlur) {
+        $state['materialBlur'] = [int]$data.tweaks.materialBlur
+    }
     if ($data.tweaks.hideToolbarMode) {
         $state['hideToolbarMode'] = $data.tweaks.hideToolbarMode
+    }
+    if ($data.tweaks.themeMode -in @('system', 'light', 'dark')) {
+        $state['themeMode'] = $data.tweaks.themeMode
     }
     return $state
 }
@@ -269,8 +318,14 @@ function Write-State {
     if ($State.ContainsKey('materialTransparency')) {
         $tweaks['materialTransparency'] = [int]$State['materialTransparency']
     }
+    if ($State.ContainsKey('materialBlur')) {
+        $tweaks['materialBlur'] = [int]$State['materialBlur']
+    }
     if ($State.ContainsKey('hideToolbarMode')) {
         $tweaks['hideToolbarMode'] = $State['hideToolbarMode']
+    }
+    if ($State.ContainsKey('themeMode') -and $State['themeMode'] -in @('system', 'light', 'dark')) {
+        $tweaks['themeMode'] = $State['themeMode']
     }
 
     $document = [ordered]@{
@@ -299,33 +354,60 @@ function Test-AgentBuilt {
 }
 
 function Get-AgentProcesses {
-    $list = @(Get-Process -Name $script:AgentName -ErrorAction SilentlyContinue)
-    # The pre-1.1.5 executable is no longer started, but stop treating a
-    # leftover copy as "the watcher is fine" once the new helper is missing.
-    $legacy = @(Get-Process -Name 'diatweaks-agent' -ErrorAction SilentlyContinue)
-    $scriptName = 'diatweaks-agent.ps1'
-    $psList = @()
+    $list = @()
     try {
-        $psList = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
-            $_.CommandLine -and ($_.CommandLine -like "*$scriptName*" -or $_.CommandLine -like "*agent.ps1*")
+        $list = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $cmd = $_.CommandLine
+            if ($_.Name -eq "$($script:AgentName).exe") {
+                -not ($cmd -and $cmd -match '(^|\s)--watch(\s|$)')
+            } elseif ($cmd -and ($cmd -like '*diatweaks-agent.ps1*' -or $_.CommandLine -like '*agent.ps1*')) {
+                -not ($cmd -match '(-Watch|--watch)')
+            } else {
+                $false
+            }
         } | ForEach-Object {
             Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
         })
     } catch {}
-    return @($list + $legacy + $psList)
+    # The pre-1.1.5 executable is no longer started, but stop treating a
+    # leftover copy as "the watcher is fine" once the new helper is missing.
+    $legacy = @(Get-Process -Name 'diatweaks-agent' -ErrorAction SilentlyContinue)
+    return @($list + $legacy)
+}
+
+function Get-WatcherProcesses {
+    $list = @()
+    try {
+        $list = @(Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            $cmd = $_.CommandLine
+            if ($_.Name -eq "$($script:AgentName).exe") {
+                $cmd -and $cmd -match '(^|\s)--watch(\s|$)'
+            } elseif ($cmd -and ($cmd -like '*diatweaks-agent.ps1*' -or $cmd -like '*agent.ps1*')) {
+                $cmd -match '(-Watch|--watch)'
+            } else {
+                $false
+            }
+        } | ForEach-Object {
+            Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
+        })
+    } catch {}
+    return @($list)
 }
 
 function Test-AgentRunning {
-    if (@(Get-Process -Name $script:AgentName -ErrorAction SilentlyContinue).Count -gt 0) {
-        return $true
-    }
-    try {
-        return @(Get-CimInstance Win32_Process -Filter "Name = 'powershell.exe'" -ErrorAction Stop | Where-Object {
-            $_.CommandLine -and $_.CommandLine -like '*diatweaks-agent.ps1*' -and
-            $_.CommandLine -match '(-Watch|--watch)'
-        }).Count -gt 0
-    } catch {
-        return $false
+    return ((Get-AgentProcesses).Count -gt 0)
+}
+
+function Test-WatcherRunning {
+    return ((Get-WatcherProcesses).Count -gt 0)
+}
+
+function Stop-Watcher {
+    $processes = Get-WatcherProcesses
+    foreach ($process in $processes) {
+        if ($process.Id -eq $PID) { continue }
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+        try { $process.WaitForExit(2000) | Out-Null } catch {}
     }
 }
 
@@ -403,7 +485,10 @@ function Sync-NormalLaunch {
     }
 
     $startupDir = [Environment]::GetFolderPath('Startup')
-    $lnkPath = Join-Path $startupDir 'DiaTweaks.lnk'
+    $lnkPath = if ($startupDir) { Join-Path $startupDir 'DiaTweaks.lnk' } else { $null }
+    $runRegPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $runRegName = 'DiaTweaks'
+
     if ($Enabled) {
         # Prefer the native watcher: it is a windowless executable, so neither
         # sign-in nor a shortcut can flash a console window. The PowerShell
@@ -413,34 +498,48 @@ function Sync-NormalLaunch {
             $wantTarget = $script:AgentPath
             $wantArgs = '--watch'
             $wantDir = Split-Path -Parent $script:AgentPath
+            $wantRunCmd = "`"$wantTarget`" $wantArgs"
         } else {
             $wantTarget = 'powershell.exe'
             $wantArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$script:AgentScriptPath`" -Watch"
             $wantDir = Split-Path -Parent $script:AgentScriptPath
+            $wantRunCmd = "powershell.exe $wantArgs"
+        }
+
+        if ($lnkPath) {
+            try {
+                $needsWrite = -not (Test-Path -LiteralPath $lnkPath)
+                if (-not $needsWrite) {
+                    $wsh = New-Object -ComObject WScript.Shell
+                    $existing = $wsh.CreateShortcut($lnkPath)
+                    $needsWrite =
+                        ($existing.TargetPath -ne $wantTarget) -or
+                        ($existing.Arguments -ne $wantArgs) -or
+                        ($existing.WorkingDirectory -ne $wantDir)
+                }
+                if ($needsWrite) {
+                    $wsh = New-Object -ComObject WScript.Shell
+                    $sc = $wsh.CreateShortcut($lnkPath)
+                    $sc.TargetPath = $wantTarget
+                    $sc.Arguments = $wantArgs
+                    $sc.WorkingDirectory = $wantDir
+                    $sc.Description = 'Keep DiaTweaks active whenever Dia opens'
+                    $sc.Save()
+                }
+            } catch {}
         }
 
         try {
-            $needsWrite = -not (Test-Path -LiteralPath $lnkPath)
-            if (-not $needsWrite) {
-                $wsh = New-Object -ComObject WScript.Shell
-                $existing = $wsh.CreateShortcut($lnkPath)
-                $needsWrite =
-                    ($existing.TargetPath -ne $wantTarget) -or
-                    ($existing.Arguments -ne $wantArgs) -or
-                    ($existing.WorkingDirectory -ne $wantDir)
+            if (-not (Test-Path -LiteralPath $runRegPath)) {
+                New-Item -Path $runRegPath -Force | Out-Null
             }
-            if ($needsWrite) {
-                $wsh = New-Object -ComObject WScript.Shell
-                $sc = $wsh.CreateShortcut($lnkPath)
-                $sc.TargetPath = $wantTarget
-                $sc.Arguments = $wantArgs
-                $sc.WorkingDirectory = $wantDir
-                $sc.Description = 'Keep DiaTweaks active whenever Dia opens'
-                $sc.Save()
+            $curRun = (Get-ItemProperty -LiteralPath $runRegPath -Name $runRegName -ErrorAction SilentlyContinue).$runRegName
+            if ($curRun -ne $wantRunCmd) {
+                Set-ItemProperty -LiteralPath $runRegPath -Name $runRegName -Value $wantRunCmd -Type String -ErrorAction SilentlyContinue
             }
         } catch {}
 
-        if (-not (Test-AgentRunning)) {
+        if (-not (Test-WatcherRunning)) {
             if ($useExe) {
                 Start-Process -FilePath $script:AgentPath -ArgumentList '--watch' `
                     -WorkingDirectory (Split-Path -Parent $script:AgentPath) `
@@ -455,16 +554,22 @@ function Sync-NormalLaunch {
         $script:LastWatcherCheck = Get-Date
         Write-AppliedMarker 'normalLaunch.applied' $want
     } else {
-        if (Test-Path -LiteralPath $lnkPath) {
+        if ($lnkPath -and (Test-Path -LiteralPath $lnkPath)) {
             Remove-Item -LiteralPath $lnkPath -Force -ErrorAction SilentlyContinue
         }
+        try {
+            if (Test-Path -LiteralPath $runRegPath) {
+                Remove-ItemProperty -LiteralPath $runRegPath -Name $runRegName -ErrorAction SilentlyContinue
+            }
+        } catch {}
+        Stop-Watcher
         Write-AppliedMarker 'normalLaunch.applied' $want
     }
 }
 
 function Sync-SegoeUiVariable {
     param([bool]$Enabled)
-    $want = if ($Enabled) { 'on' } else { 'off' }
+    $want = if ($Enabled) { 'on-display-2' } else { 'off' }
     # This walks Dia's whole profile and rewrites files. Only do it when the
     # setting actually changed; running it from the watch loop churned every
     # Preference file twice a second.
@@ -476,7 +581,7 @@ function Sync-SegoeUiVariable {
     $userData = Join-Path $diaPkg.FullName 'LocalCache\Local\Dia\User Data'
     if (-not (Test-Path -LiteralPath $userData)) { return }
 
-    $desired = "Segoe UI Variable"
+    $desired = "Segoe UI Variable Display"
     $prefFiles = @(Get-ChildItem -LiteralPath $userData -Filter "Preferences" -Recurse -File -ErrorAction SilentlyContinue)
     foreach ($file in $prefFiles) {
         if ($file.FullName -like "*Extensions*") { continue }
@@ -499,11 +604,11 @@ function Sync-SegoeUiVariable {
                     $changed = $true
                 }
             } else {
-                if ($json.webkit.webprefs.fonts.sansserif.Zyyy -in "Segoe UI Variable", "Segoe UI Variable Text") {
+                if ($json.webkit.webprefs.fonts.sansserif.Zyyy -in "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI Variable Text") {
                     $json.webkit.webprefs.fonts.sansserif.Zyyy = ""
                     $changed = $true
                 }
-                if ($json.webkit.webprefs.fonts.standard.Zyyy -in "Segoe UI Variable", "Segoe UI Variable Text") {
+                if ($json.webkit.webprefs.fonts.standard.Zyyy -in "Segoe UI Variable Display", "Segoe UI Variable", "Segoe UI Variable Text") {
                     $json.webkit.webprefs.fonts.standard.Zyyy = ""
                     $changed = $true
                 }
@@ -515,19 +620,19 @@ function Sync-SegoeUiVariable {
         } catch {}
     }
 
-    # Also patch style-guide.css in HomeSurface\Shared so the New Tab page uses Segoe UI Variable
+    # Also patch style-guide.css in HomeSurface\Shared so the New Tab page uses Segoe UI Variable Display
     $cssFiles = @(Get-ChildItem -LiteralPath $userData -Filter "style-guide.css" -Recurse -File -ErrorAction SilentlyContinue)
     foreach ($cssFile in $cssFiles) {
         try {
             $cssContent = [System.IO.File]::ReadAllText($cssFile.FullName, [System.Text.Encoding]::UTF8)
             if ($Enabled) {
-                if ($cssContent -notmatch '"Segoe UI Variable"') {
-                    $cssContent = $cssContent -replace '(--home-font-body:\s*)', '$1"Segoe UI Variable", '
-                    [System.IO.File]::WriteAllText($cssFile.FullName, $cssContent, [System.Text.Encoding]::UTF8)
-                }
+                $cssContent = $cssContent -replace '"Segoe UI Variable",\s*', ''
+                $cssContent = $cssContent -replace '"Segoe UI Variable Display",\s*', ''
+                $cssContent = $cssContent -replace '(--home-font-body:\s*)', '$1"Segoe UI Variable Display", '
+                [System.IO.File]::WriteAllText($cssFile.FullName, $cssContent, [System.Text.Encoding]::UTF8)
             } else {
-                if ($cssContent -match '"Segoe UI Variable",\s*') {
-                    $cssContent = $cssContent -replace '"Segoe UI Variable",\s*', ''
+                if ($cssContent -match '"Segoe UI Variable( Display)?",\s*') {
+                    $cssContent = $cssContent -replace '"Segoe UI Variable( Display)?",\s*', ''
                     [System.IO.File]::WriteAllText($cssFile.FullName, $cssContent, [System.Text.Encoding]::UTF8)
                 }
             }
@@ -600,11 +705,36 @@ function Write-XamlConfig {
     $tbMode = if ($State['hideToolbarMode']) { $State['hideToolbarMode'] } else { 'overlay' }
     $lines += "hideToolbarMode=$tbMode"
 
+    $themeMode = $null
+    if ($State.ContainsKey('themeMode') -and $State['themeMode'] -in @('system', 'light', 'dark')) {
+        $themeMode = $State['themeMode']
+    } elseif (Test-Path -LiteralPath (Join-Path $script:StateDir 'xaml.cfg')) {
+        try {
+            $oldCfg = [System.IO.File]::ReadAllText((Join-Path $script:StateDir 'xaml.cfg'), [System.Text.Encoding]::Unicode)
+            if ($oldCfg -match '(?m)^themeMode=(system|light|dark)\s*$') {
+                $themeMode = $matches[1]
+            } else {
+                $oldCfg8 = [System.IO.File]::ReadAllText((Join-Path $script:StateDir 'xaml.cfg'), [System.Text.Encoding]::UTF8)
+                if ($oldCfg8 -match '(?m)^themeMode=(system|light|dark)\s*$') {
+                    $themeMode = $matches[1]
+                }
+            }
+        } catch {}
+    }
+    if (-not $themeMode) { $themeMode = 'system' }
+    $lines += "themeMode=$themeMode"
+
     $peekTrig = if ($State['peekTrigger']) { $State['peekTrigger'] } else { 'shift' }
     $lines += "peekTrigger=$peekTrig"
 
     $peekAnim = if ($State['peekAnimation']) { $State['peekAnimation'] } else { 'genie' }
     $lines += "peekAnimation=$peekAnim"
+
+    $peekExpand = if ($State['peekExpand']) { $State['peekExpand'] } else { 'blend' }
+    $lines += "peekExpand=$peekExpand"
+
+    $edgeMode = if ($State['edgeToEdgeMode']) { $State['edgeToEdgeMode'] } else { 'always' }
+    $lines += "edgeToEdgeMode=$edgeMode"
 
     $profileEmojiText = if ($State['profileEmojiText']) { $State['profileEmojiText'] } else { '🦊' }
     $lines += "profileEmojiText=$profileEmojiText"
@@ -617,14 +747,36 @@ function Write-XamlConfig {
 
     $materialTransparency = if ($null -ne $State['materialTransparency']) { [int]$State['materialTransparency'] } else { 100 }
     $lines += "materialTransparency=$materialTransparency"
+    $materialBlur = if ($null -ne $State['materialBlur']) { [int]$State['materialBlur'] } else { 50 }
+    $lines += "materialBlur=$materialBlur"
 
     $configPath = Join-Path $script:StateDir 'xaml.cfg'
     $existingEmojis = ""
+    $existingAdvancedColors = ""
+    $writtenKeys = @{}
+    foreach ($line in $lines) {
+        if ($line -match '^([^=\[\s]+)=') { $writtenKeys[$matches[1]] = $true }
+    }
     if (Test-Path -LiteralPath $configPath) {
         try {
             $content = [System.IO.File]::ReadAllText($configPath, [System.Text.Encoding]::Unicode)
-            if ($content -match '(?ms)(\[profileEmojis\].*?)(?:\[|\z)') {
+            if ($content -match '(?ms)(\[tweaks\][^\[]*)') {
+                foreach ($rawLine in ($matches[1] -split "\r?\n")) {
+                    $trimmed = $rawLine.Trim()
+                    if ($trimmed -match '^([^=\[\s]+)=(.*)$') {
+                        $ek = $matches[1]
+                        if (-not $writtenKeys.ContainsKey($ek)) {
+                            $lines += "$ek=$($matches[2])"
+                            $writtenKeys[$ek] = $true
+                        }
+                    }
+                }
+            }
+            if ($content -match '(?ms)(\[profileEmojis\][^\[]*)') {
                 $existingEmojis = "`n" + $matches[1].Trim() + "`n"
+            }
+            if ($content -match '(?ms)(\[advancedColors\][^\[]*)') {
+                $existingAdvancedColors = "`n" + $matches[1].Trim() + "`n"
             }
         } catch {}
     }
@@ -636,7 +788,7 @@ function Write-XamlConfig {
         $existingEmojis = "`n" + ($emojiLines -join "`n") + "`n"
     }
 
-    $text = ($lines -join "`n") + "`n" + $existingEmojis
+    $text = ($lines -join "`n") + "`n" + $existingEmojis + $existingAdvancedColors
     # The helper polls this file. Rewriting it on every watch tick made Dia see
     # a half-written INI for a moment; only replace it when the text changed,
     # and swap it into place atomically.
@@ -768,8 +920,9 @@ function Invoke-Apply {
     $materialFailures = 0
     $borderCode = 0
     $materialCode = 0
+    $borderOff = $edge -or ($winMat -notin @('default', 'none', ''))
     foreach ($window in $windows) {
-        $result = Set-TweakedWindow -Handle $window.Handle -EdgeToEdge $edge -SquareCorners $square -WindowMaterial $winMat
+        $result = Set-TweakedWindow -Handle $window.Handle -EdgeToEdge $borderOff -SquareCorners $square -WindowMaterial $winMat
         if ($edge -and $result.BorderHr -ne 0) {
             $borderFailures++
             $borderCode = $result.BorderHr

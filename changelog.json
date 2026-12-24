@@ -7,7 +7,9 @@
       "changes": [
         "Patching at sign-in works again: the background watcher is now diatweaks-watch.exe and the loader is diatweaks-loader.exe. Security software on some PCs silently blocked the old file names, so the watcher never started and Dia stayed unpatched. The sign-in shortcut is rewritten automatically on the next apply.",
         "No console window: the watcher is a windowless helper, so nothing pops up and stays open after sign-in.",
-        "Developer-mode tab mark in the top tab layout: the mark now finds tab rows in both the sidebar and the top tab strip, follows the active tab by its centre, and spans the row so the dashed outline surrounds the whole tab."
+        "Developer-mode tab mark in the top tab layout: the mark now finds tab rows in both the sidebar and the top tab strip, follows the active tab by its centre, and spans the row so the dashed outline surrounds the whole tab.",
+        "Morning Brief no longer turns the screen grey-black: the dark scrim drawn over the New Tab wallpaper is stepped aside while Dia shows the Morning Brief preview popup, so the popup shows the wallpaper instead of a flat black wash behind it.",
+        "Profile/chrome colour follows the space in the top tab layout: with no SidebarFloatingTint present, the window material tint now falls back to the strongest local space colour (the space dots and the tab-strip chrome) instead of the Windows accent, so the chrome next to the coloured Dia logo stays in tune with the active space."
       ]
     },
     {

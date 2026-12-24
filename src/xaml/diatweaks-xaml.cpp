@@ -44,11 +44,17 @@
 #include <winrt/Microsoft.UI.Content.h>
 #include <winrt/Microsoft.UI.Windowing.h>
 #include <winrt/Microsoft.UI.Dispatching.h>
+#include <winrt/Microsoft.UI.Text.h>
 #include <robuffer.h>
 #include <wincodec.h>
 #pragma comment(lib, "windowscodecs.lib")
+#include "advancedcolors.h"
+#include "boosts.h"
 #include "devmode.h"
 #include "engine.h"
+#include "fonts.h"
+#include "llhook.h"
+#include "localtweaks.h"
 #include <dwmapi.h>
 #include <shellapi.h>
 #include <shlobj.h>
@@ -471,10 +477,12 @@ struct TweakCfg {
     bool toolbarColor = false;
     bool peek = false;
     bool profileEmoji = false;
+    bool advancedColors = true;
     bool sidebarGrain = false;
     bool hideTabHoverCard = false;
     bool hideLinkAddress = false;
     bool arcPinnedTabs = false;
+    bool arcBoosts = false;
     bool hideHistorySuggestions = false;
     bool dontPopUpDownloads = false;
     bool squareSidebarCorners = false;
@@ -484,18 +492,26 @@ struct TweakCfg {
     bool notoEmoji = false;
     bool developerMode = false;
     bool developerModeLocalhost = true;
+    bool ctrlSpaces = false;
+    bool undoCloseTab = false;
+    bool zoomOnDoubleClick = false;
+    bool localTweaks = true;
     std::wstring profileEmojiText = L"🦊";
     int pinnedExtensions = 0;
     int sidebarGrainAmount = 50;
     int sidebarGrainSoftness = 0;
     int newTabPaintingTint = 67;
     int materialTransparency = 100;
+    int materialBlur = 50;
     std::wstring sidebarGrainMaterial = L"sand";
     std::wstring windowMaterial = L"mica";
+    std::wstring themeMode = L"system";
     std::wstring hideToolbarMode = L"overlay";
+    std::wstring edgeToEdgeMode = L"always";
     std::wstring preset = L"custom";
     std::wstring peekTrigger = L"shift";
     std::wstring peekAnimation = L"genie";
+    std::wstring peekExpand = L"blend";
     std::wstring notoEmojiFont = L"notoColor";
 };
 
@@ -512,20 +528,24 @@ static std::atomic<bool> g_hideLoadingAnimation{false};
 static std::atomic<bool> g_hidePinnedTabBorder{false};
 static std::atomic<bool> g_translucentSidebar{false};
 static std::atomic<int> g_materialTransparency{100};
+static std::atomic<int> g_materialBlur{50};
 static std::atomic<bool> g_showToolbarWithSidebar{false};
 static std::atomic<bool> g_showToolbarOnNewTab{false};
 static std::atomic<bool> g_cleanSearchBox{false};
 static std::atomic<bool> g_newTabPainting{false};
 static std::atomic<int> g_newTabPaintingTint{67};
 static std::atomic<bool> g_edgeToEdge{false};
+static std::atomic<bool> g_edgeToEdgeFullscreenOnly{false};
 static std::atomic<bool> g_revealToolbarOnHover{false};
 static std::atomic<bool> g_toolbarColor{false};
 static std::atomic<bool> g_peek{false};
 static std::atomic<bool> g_profileEmoji{false};
+static std::atomic<bool> g_advancedColors{true};
 static std::atomic<bool> g_sidebarGrain{false};
 static std::atomic<bool> g_hideTabHoverCard{false};
 static std::atomic<bool> g_hideLinkAddress{false};
 static std::atomic<bool> g_arcPinnedTabs{false};
+static std::atomic<bool> g_arcBoosts{false};
 static std::atomic<bool> g_hideHistorySuggestions{false};
 static std::atomic<bool> g_dontPopUpDownloads{false};
 static std::atomic<bool> g_squareSidebarCorners{false};
@@ -533,8 +553,16 @@ static std::atomic<bool> g_keepWindowsActive{false};
 static std::atomic<bool> g_normalLaunch{false};
 static std::atomic<bool> g_segoeUiVariable{false};
 static std::atomic<bool> g_notoEmoji{false};
+static std::atomic<bool> g_ctrlSpaces{false};
+static std::atomic<bool> g_undoCloseTab{false};
+static std::atomic<bool> g_zoomOnDoubleClick{false};
+static std::atomic<int> g_themeMode{0};  // 0 = system, 1 = light, 2 = dark
 
 static bool IsNewTab();
+static bool EdgeToEdgeActiveForHandle(InstanceHandle handle);
+static void ApplyDwmToProcessWindows();
+static void ApplyAllOnThisThread();
+namespace SettingsUi { void CheckActiveSettingsPage(); }
 
 static void ReadConfig() {
     static FILETIME s_lastWriteTime{};
@@ -587,6 +615,8 @@ static void ReadConfig() {
         GetPrivateProfileIntW(L"tweaks", L"peek", 0, g_configPath) != 0;
     g_cfg.profileEmoji =
         GetPrivateProfileIntW(L"tweaks", L"profileEmoji", 0, g_configPath) != 0;
+    g_cfg.advancedColors =
+        GetPrivateProfileIntW(L"tweaks", L"advancedColors", 1, g_configPath) != 0;
     g_cfg.sidebarGrain =
         GetPrivateProfileIntW(L"tweaks", L"sidebarGrain", 0, g_configPath) != 0;
     g_cfg.hideTabHoverCard =
@@ -595,6 +625,8 @@ static void ReadConfig() {
         GetPrivateProfileIntW(L"tweaks", L"hideLinkAddress", 0, g_configPath) != 0;
     g_cfg.arcPinnedTabs =
         GetPrivateProfileIntW(L"tweaks", L"arcPinnedTabs", 0, g_configPath) != 0;
+    g_cfg.arcBoosts =
+        GetPrivateProfileIntW(L"tweaks", L"arcBoosts", 0, g_configPath) != 0;
     g_cfg.hideHistorySuggestions =
         GetPrivateProfileIntW(L"tweaks", L"hideHistorySuggestions", 0, g_configPath) != 0;
     g_cfg.dontPopUpDownloads =
@@ -613,6 +645,14 @@ static void ReadConfig() {
         GetPrivateProfileIntW(L"tweaks", L"developerMode", 0, g_configPath) != 0;
     g_cfg.developerModeLocalhost =
         GetPrivateProfileIntW(L"tweaks", L"developerModeLocalhost", 1, g_configPath) != 0;
+    g_cfg.ctrlSpaces =
+        GetPrivateProfileIntW(L"tweaks", L"ctrlSpaces", 0, g_configPath) != 0;
+    g_cfg.undoCloseTab =
+        GetPrivateProfileIntW(L"tweaks", L"undoCloseTab", 0, g_configPath) != 0;
+    g_cfg.zoomOnDoubleClick =
+        GetPrivateProfileIntW(L"tweaks", L"zoomOnDoubleClick", 0, g_configPath) != 0;
+    g_cfg.localTweaks =
+        GetPrivateProfileIntW(L"tweaks", L"localTweaks", 1, g_configPath) != 0;
 
     wchar_t emojiBuf[64]{};
     GetPrivateProfileStringW(L"tweaks", L"profileEmojiText", L"🦊", emojiBuf, _countof(emojiBuf), g_configPath);
@@ -634,9 +674,26 @@ static void ReadConfig() {
     GetPrivateProfileStringW(L"tweaks", L"windowMaterial", L"mica", winMat, _countof(winMat), g_configPath);
     g_cfg.windowMaterial = winMat;
 
+    wchar_t themeBuf[32]{};
+    GetPrivateProfileStringW(L"tweaks", L"themeMode", L"system", themeBuf, _countof(themeBuf), g_configPath);
+    if (_wcsicmp(themeBuf, L"light") == 0) {
+        g_cfg.themeMode = L"light";
+        g_themeMode.store(1);
+    } else if (_wcsicmp(themeBuf, L"dark") == 0) {
+        g_cfg.themeMode = L"dark";
+        g_themeMode.store(2);
+    } else {
+        g_cfg.themeMode = L"system";
+        g_themeMode.store(0);
+    }
+
     wchar_t tbMode[32]{};
     GetPrivateProfileStringW(L"tweaks", L"hideToolbarMode", L"overlay", tbMode, _countof(tbMode), g_configPath);
     g_cfg.hideToolbarMode = tbMode;
+
+    wchar_t eeMode[32]{};
+    GetPrivateProfileStringW(L"tweaks", L"edgeToEdgeMode", L"always", eeMode, _countof(eeMode), g_configPath);
+    g_cfg.edgeToEdgeMode = eeMode;
 
     wchar_t ptBuf[64]{};
     GetPrivateProfileStringW(L"tweaks", L"peekTrigger", L"shift", ptBuf, _countof(ptBuf), g_configPath);
@@ -645,6 +702,10 @@ static void ReadConfig() {
     wchar_t paBuf[64]{};
     GetPrivateProfileStringW(L"tweaks", L"peekAnimation", L"genie", paBuf, _countof(paBuf), g_configPath);
     g_cfg.peekAnimation = paBuf;
+
+    wchar_t peBuf[64]{};
+    GetPrivateProfileStringW(L"tweaks", L"peekExpand", L"blend", peBuf, _countof(peBuf), g_configPath);
+    g_cfg.peekExpand = peBuf;
 
     g_cfg.pinnedExtensions =
         GetPrivateProfileIntW(L"tweaks", L"pinnedExtensions", 0, g_configPath);
@@ -670,6 +731,11 @@ static void ReadConfig() {
         GetPrivateProfileIntW(L"tweaks", L"materialTransparency", 100, g_configPath);
     if (g_cfg.materialTransparency < 0) g_cfg.materialTransparency = 0;
     if (g_cfg.materialTransparency > 100) g_cfg.materialTransparency = 100;
+
+    g_cfg.materialBlur =
+        GetPrivateProfileIntW(L"tweaks", L"materialBlur", 50, g_configPath);
+    if (g_cfg.materialBlur < 0) g_cfg.materialBlur = 0;
+    if (g_cfg.materialBlur > 100) g_cfg.materialBlur = 100;
 
     if (g_cfg.sidebarGrain) {
         static std::wstring s_lastGrainMat;
@@ -701,19 +767,23 @@ static void ReadConfig() {
     g_hidePinnedTabBorder.store(g_cfg.hidePinnedTabBorder);
     g_translucentSidebar.store(g_cfg.translucentSidebar);
     g_materialTransparency.store(g_cfg.materialTransparency);
+    g_materialBlur.store(g_cfg.materialBlur);
     g_showToolbarWithSidebar.store(g_cfg.showToolbarWithSidebar);
     g_showToolbarOnNewTab.store(g_cfg.showToolbarOnNewTab);
     g_cleanSearchBox.store(g_cfg.cleanSearchBox);
     g_newTabPainting.store(g_cfg.newTabPainting);
     g_edgeToEdge.store(g_cfg.edgeToEdge);
+    g_edgeToEdgeFullscreenOnly.store(g_cfg.edgeToEdgeMode == L"fullscreen");
     g_revealToolbarOnHover.store(g_cfg.revealToolbarOnHover);
     g_toolbarColor.store(g_cfg.toolbarColor);
     g_peek.store(g_cfg.peek);
     g_profileEmoji.store(g_cfg.profileEmoji);
+    g_advancedColors.store(g_cfg.advancedColors);
     g_sidebarGrain.store(g_cfg.sidebarGrain);
     g_hideTabHoverCard.store(g_cfg.hideTabHoverCard);
     g_hideLinkAddress.store(g_cfg.hideLinkAddress);
     g_arcPinnedTabs.store(g_cfg.arcPinnedTabs);
+    g_arcBoosts.store(g_cfg.arcBoosts);
     g_hideHistorySuggestions.store(g_cfg.hideHistorySuggestions);
     g_dontPopUpDownloads.store(g_cfg.dontPopUpDownloads);
     g_squareSidebarCorners.store(g_cfg.squareSidebarCorners);
@@ -721,28 +791,52 @@ static void ReadConfig() {
     g_normalLaunch.store(g_cfg.normalLaunch);
     g_segoeUiVariable.store(g_cfg.segoeUiVariable);
     g_notoEmoji.store(g_cfg.notoEmoji);
+    g_ctrlSpaces.store(g_cfg.ctrlSpaces);
+    g_undoCloseTab.store(g_cfg.undoCloseTab);
+    g_zoomOnDoubleClick.store(g_cfg.zoomOnDoubleClick);
 
-    // The developer mode tweak needs to know when it is switched on or off.
+    // The developer mode, boosts & advanced colors tweaks need to know when they are switched on or off.
+    static bool s_advancedColorsLoaded = false;
+    if (!s_advancedColorsLoaded) {
+        s_advancedColorsLoaded = true;
+        AdvancedColors::LoadConfig(g_configPath);
+    }
+    AdvancedColors::SetEnabled(g_cfg.advancedColors);
     DevMode::SetEnabled(g_cfg.developerMode);
     DevMode::SetLocalhost(g_cfg.developerModeLocalhost);
+    Boosts::SetEnabled(g_cfg.arcBoosts);
+
+    static bool s_fontsInitialized = false;
+    if (!s_fontsInitialized) {
+        s_fontsInitialized = true;
+        Fonts::SetLogCallback([](const wchar_t* line) { Log(L"%s", line); });
+        Fonts::Init();
+    }
+    Fonts::Update(g_cfg.segoeUiVariable, g_cfg.notoEmoji, g_cfg.notoEmojiFont == L"notoMono");
 }
 
-static int CfgStamp() {
-    return (g_cfg.hideToolbar ? 1 : 0) | (g_cfg.hideSidebarButton ? 2 : 0) |
-           (g_cfg.hideChatButton ? 4 : 0) | (g_cfg.showAddressField ? 8 : 0) |
-           (g_cfg.hideTrafficLights ? 16 : 0) | (g_cfg.hidePersonalizeButton ? 32 : 0) |
-           (g_cfg.hideUpgradeBanner ? 64 : 0) | (g_cfg.hideTabSearchButton ? 128 : 0) |
-           (g_cfg.hideLoadingAnimation ? 256 : 0) | (g_cfg.hidePinnedTabBorder ? 512 : 0) |
-           (g_cfg.translucentSidebar ? 1024 : 0) | (g_cfg.showToolbarWithSidebar ? 2048 : 0) |
-           (g_cfg.showToolbarOnNewTab ? 4096 : 0) | (g_cfg.cleanSearchBox ? 8192 : 0) |
-           (g_cfg.edgeToEdge ? 16384 : 0) | (g_cfg.revealToolbarOnHover ? 32768 : 0) |
-           (g_cfg.toolbarColor ? 65536 : 0) | (g_cfg.peek ? 131072 : 0) |
-           (g_cfg.sidebarGrain ? 262144 : 0) | (g_cfg.hideTabHoverCard ? 524288 : 0) |
-           (g_cfg.hideLinkAddress ? 1048576 : 0) | (g_cfg.dontPopUpDownloads ? 2097152 : 0) |
-           (g_cfg.squareSidebarCorners ? 4194304 : 0) | (g_cfg.keepWindowsActive ? 8388608 : 0) |
-           (g_cfg.newTabPainting ? 16777216 : 0) | (g_cfg.segoeUiVariable ? 33554432 : 0) |
-           (g_cfg.notoEmoji ? 67108864 : 0) | (g_cfg.hideHistorySuggestions ? 134217728 : 0) |
-            (g_cfg.arcPinnedTabs ? 268435456 : 0);
+static uint64_t CfgStamp() {
+    return (g_cfg.hideToolbar ? 1ULL : 0ULL) | (g_cfg.hideSidebarButton ? 2ULL : 0ULL) |
+           (g_cfg.hideChatButton ? 4ULL : 0ULL) | (g_cfg.showAddressField ? 8ULL : 0ULL) |
+           (g_cfg.hideTrafficLights ? 16ULL : 0ULL) | (g_cfg.hidePersonalizeButton ? 32ULL : 0ULL) |
+           (g_cfg.hideUpgradeBanner ? 64ULL : 0ULL) | (g_cfg.hideTabSearchButton ? 128ULL : 0ULL) |
+           (g_cfg.hideLoadingAnimation ? 256ULL : 0ULL) | (g_cfg.hidePinnedTabBorder ? 512ULL : 0ULL) |
+           (g_cfg.translucentSidebar ? 1024ULL : 0ULL) | (g_cfg.showToolbarWithSidebar ? 2048ULL : 0ULL) |
+           (g_cfg.showToolbarOnNewTab ? 4096ULL : 0ULL) | (g_cfg.cleanSearchBox ? 8192ULL : 0ULL) |
+           (g_cfg.edgeToEdge ? 16384ULL : 0ULL) | (g_cfg.revealToolbarOnHover ? 32768ULL : 0ULL) |
+           (g_cfg.toolbarColor ? 65536ULL : 0ULL) | (g_cfg.peek ? 131072ULL : 0ULL) |
+           (g_cfg.sidebarGrain ? 262144ULL : 0ULL) | (g_cfg.hideTabHoverCard ? 524288ULL : 0ULL) |
+           (g_cfg.hideLinkAddress ? 1048576ULL : 0ULL) | (g_cfg.dontPopUpDownloads ? 2097152ULL : 0ULL) |
+           (g_cfg.squareSidebarCorners ? 4194304ULL : 0ULL) | (g_cfg.keepWindowsActive ? 8388608ULL : 0ULL) |
+           (g_cfg.newTabPainting ? 16777216ULL : 0ULL) | (g_cfg.segoeUiVariable ? 33554432ULL : 0ULL) |
+           (g_cfg.notoEmoji ? 67108864ULL : 0ULL) | (g_cfg.hideHistorySuggestions ? 134217728ULL : 0ULL) |
+           (g_cfg.arcPinnedTabs ? 268435456ULL : 0ULL) | (g_cfg.arcBoosts ? 536870912ULL : 0ULL) |
+           (g_cfg.ctrlSpaces ? (1ULL << 30) : 0ULL) | (g_cfg.undoCloseTab ? (1ULL << 31) : 0ULL) |
+           (g_cfg.zoomOnDoubleClick ? (1ULL << 32) : 0ULL) |
+           (g_cfg.edgeToEdgeMode == L"fullscreen" ? (1ULL << 33) : 0ULL) |
+           (g_cfg.advancedColors ? (1ULL << 34) : 0ULL) |
+           (static_cast<uint64_t>(g_themeMode.load() & 0x3) << 35) |
+           (g_cfg.notoEmojiFont == L"notoMono" ? (1ULL << 37) : 0ULL);
 }
 
 // ---------------------------------------------------------------- tree model
@@ -1331,7 +1425,9 @@ static std::atomic<bool> g_watchHover{false};
 static std::atomic<DWORD> g_hoverThread{0};
 static std::atomic<HWND> g_pingWnd{nullptr};
 static std::atomic<bool> g_hoverTop{false};
+static std::atomic<bool> g_fastApplyQueued{false};
 static const UINT WM_DT_HOVER = WM_APP + 0x3a1;
+static const UINT WM_DT_FAST_APPLY = WM_APP + 0x3a2;
 
 static void UpdateHiddenToolbar();
 
@@ -1355,6 +1451,10 @@ static DWORD WINAPI HoverWatcher(LPVOID) {
     }
 }
 
+static void ReadConfig();
+static void ApplyAllOnThisThread();
+static void ApplyDwmToProcessWindows();
+
 static LRESULT CALLBACK PingProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_DT_HOVER) {
         bool hover = (wp != 0);
@@ -1364,6 +1464,21 @@ static LRESULT CALLBACK PingProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 UpdateHiddenToolbar();
             } catch (...) {}
         }
+        return 0;
+    }
+    if (msg == WM_DT_FAST_APPLY) {
+        g_fastApplyQueued.store(false);
+        try {
+            ReadConfig();
+            if (g_treeDirty.exchange(false) || AdvancedColors::Enabled() ||
+                g_themeMode.load() != 0 ||
+                (g_cfg.windowMaterial != L"default" && g_cfg.windowMaterial != L"none")) {
+                ApplyAllOnThisThread();
+                if (g_themeMode.load() != 0 || AdvancedColors::GetActiveThemeMode() != 0) {
+                    ApplyDwmToProcessWindows();
+                }
+            }
+        } catch (...) {}
         return 0;
     }
     return DefWindowProcW(h, msg, wp, lp);
@@ -1471,7 +1586,28 @@ std::wstring Engine_Dir() {
     return g_dir;
 }
 
+bool LocalTweaks::IsBuiltInKey(const std::wstring& key) {
+    static const std::unordered_set<std::wstring> kBuiltIn = {
+        L"edgeToEdge", L"edgeToEdgeMode", L"squareSidebarCorners", L"hideToolbar",
+        L"hideToolbarMode", L"toolbarColor", L"revealToolbarOnHover", L"showToolbarWithSidebar",
+        L"showToolbarOnNewTab", L"showAddressField", L"hideSidebarButton", L"hideChatButton",
+        L"hidePersonalizeButton", L"hideUpgradeBanner", L"hideTabSearchButton",
+        L"hideTrafficLights", L"hideLoadingAnimation", L"hidePinnedTabBorder",
+        L"translucentSidebar", L"windowMaterial", L"materialTransparency", L"materialBlur",
+        L"sidebarGrain", L"sidebarGrainMaterial", L"sidebarGrainAmount", L"sidebarGrainSoftness",
+        L"arcPinnedTabs", L"hideTabHoverCard", L"hideLinkAddress", L"profileEmoji",
+        L"profileEmojiText", L"advancedColors", L"arcBoosts", L"peek", L"peekTrigger",
+        L"peekAnimation", L"peekExpand", L"pinnedExtensions", L"developerMode",
+        L"developerModeLocalhost", L"ctrlSpaces", L"undoCloseTab", L"zoomOnDoubleClick",
+        L"hideHistorySuggestions", L"cleanSearchBox", L"newTabPainting", L"newTabPaintingTint",
+        L"dontPopUpDownloads", L"keepWindowsActive", L"normalLaunch", L"segoeUiVariable",
+        L"notoEmoji", L"notoEmojiFont", L"localTweaks", L"preset", L"themeMode"
+    };
+    return kBuiltIn.count(key) > 0;
+}
+
 bool Engine_TweakOn(const std::wstring& key) {
+    if (key == L"localTweaks") return g_cfg.localTweaks;
     if (key == L"peek") return g_peek.load();
     if (key == L"hideToolbar") return g_hideToolbar.load();
     if (key == L"sidebarGrain") return g_sidebarGrain.load();
@@ -1487,7 +1623,17 @@ bool Engine_TweakOn(const std::wstring& key) {
     if (key == L"hideUpgradeBanner") return g_hideUpgradeBanner.load();
     if (key == L"hideLinkAddress") return g_hideLinkAddress.load();
     if (key == L"arcPinnedTabs") return g_arcPinnedTabs.load();
+    if (key == L"arcBoosts") return g_arcBoosts.load();
+    if (key == L"advancedColors") return g_advancedColors.load();
+    if (key == L"themeMode") return g_themeMode.load() != 0;
     if (key == L"hideHistorySuggestions") return g_hideHistorySuggestions.load();
+    if (key == L"ctrlSpaces") return g_ctrlSpaces.load();
+    if (key == L"undoCloseTab") return g_undoCloseTab.load();
+    if (key == L"zoomOnDoubleClick") return g_zoomOnDoubleClick.load();
+    if (LocalTweaks::HasKey(key)) {
+        int def = LocalTweaks::GetDefaultOn(key) ? 1 : 0;
+        return GetPrivateProfileIntW(L"tweaks", key.c_str(), def, g_configPath) != 0;
+    }
     return false;
 }
 
@@ -1511,11 +1657,23 @@ std::wstring Engine_TweakValue(const std::wstring& key) {
     if (key == L"windowMaterial") {
         return g_cfg.windowMaterial;
     }
+    if (key == L"themeMode") {
+        return g_cfg.themeMode;
+    }
+    if (LocalTweaks::HasKey(key)) {
+        std::wstring def = LocalTweaks::GetDefaultValue(key);
+        GetPrivateProfileStringW(L"tweaks", key.c_str(), def.c_str(), val, _countof(val), g_configPath);
+        return val;
+    }
     return L"";
 }
 
 bool Engine_NeedsRestart(const std::wstring&) { return false; }
-void Engine_SetTweak(const std::wstring&, bool, const std::wstring*) {}
+void Engine_SetTweak(const std::wstring& key, bool on, const std::wstring* value) {
+    std::wstring val = value ? *value : (on ? L"1" : L"0");
+    WritePrivateProfileStringW(L"tweaks", key.c_str(), val.c_str(), g_configPath);
+    LocalTweaks::NotifyApply(key, on, val);
+}
 void Engine_SetAll(bool) {}
 void Engine_SetMany(const std::vector<std::pair<std::wstring, bool>>&, const std::vector<std::pair<std::wstring, std::wstring>>&) {}
 bool Engine_SafeMode() { return false; }
@@ -1578,7 +1736,11 @@ void Ui_OpenInNewTab(const std::wstring& text) {
 void Media_Tick() {}
 
 static HWND t_peekWindow = nullptr;
-void Ui_SetPeekWindow(HWND w) { t_peekWindow = w; }
+static std::atomic<HWND> g_peekWindow{nullptr};
+void Ui_SetPeekWindow(HWND w) {
+    t_peekWindow = w;
+    g_peekWindow.store(w);
+}
 
 bool Ui_PeekFixedSize(HWND w) {
     if (!IsWindow(w)) return false;
@@ -2087,6 +2249,7 @@ static void UpdateSidebarGrain(InstanceHandle handle, bool on) {
         auto brush = GetOrCreateGrainBrush(g_cfg.sidebarGrainMaterial);
         if (!brush) return;
 
+        double grainOp = g_translucentSidebar.load() ? 0.35 : 1.0;
         if (!overlay) {
             overlay = muxc::Border();
             overlay.Name(L"DiaTweaksSidebarGrainOverlay");
@@ -2098,13 +2261,13 @@ static void UpdateSidebarGrain(InstanceHandle handle, bool on) {
                 muxc::Grid::SetColumnSpan(overlay, 99);
             }
             overlay.Background(brush);
-            overlay.Opacity(1.0);
+            overlay.Opacity(grainOp);
             overlay.Visibility(mux::Visibility::Visible);
             children.InsertAt(0, overlay);
             Log(L"sidebar grain: overlay added to '%s'", NodeName(handle).c_str());
         } else {
             overlay.Background(brush);
-            overlay.Opacity(1.0);
+            overlay.Opacity(grainOp);
             overlay.Visibility(mux::Visibility::Visible);
         }
     } else {
@@ -2913,84 +3076,442 @@ static muxc::Panel WindowBackgroundPanel(InstanceHandle root) {
     return Obj<muxc::Panel>(found);
 }
 
+struct CustomMaterialBackdrop : muxm::SystemBackdropT<CustomMaterialBackdrop> {
+    enum class Mode { Mica, MicaAlt, Acrylic };
+    Mode m_mode;
+    winrt::Microsoft::UI::Composition::SystemBackdrops::MicaController m_mica{nullptr};
+    winrt::Microsoft::UI::Composition::SystemBackdrops::DesktopAcrylicController m_acrylic{nullptr};
+    winrt::Microsoft::UI::Composition::SystemBackdrops::SystemBackdropConfiguration m_config{nullptr};
+    winrt::Windows::UI::Color m_tintColor{255, 0x20, 0x20, 0x24};
+    winrt::Windows::UI::Color m_fallbackColor{255, 0x20, 0x20, 0x24};
+    float m_tintOpacity = 0.40f;
+    float m_luminosityOpacity = 0.35f;
+    int m_themeMode = 0;
+
+    explicit CustomMaterialBackdrop(Mode mode) : m_mode(mode) {}
+
+    void ApplyParams(winrt::Windows::UI::Color tintColor, float tintOpacity, float luminosityOpacity,
+                     winrt::Windows::UI::Color fallbackColor, int themeMode = 0) {
+        m_tintColor = tintColor;
+        m_tintOpacity = tintOpacity;
+        m_luminosityOpacity = luminosityOpacity;
+        m_fallbackColor = fallbackColor;
+        m_themeMode = themeMode;
+        try {
+            if (m_config) {
+                auto st = winrt::Microsoft::UI::Composition::SystemBackdrops::SystemBackdropTheme::Default;
+                if (themeMode == 1) st = winrt::Microsoft::UI::Composition::SystemBackdrops::SystemBackdropTheme::Light;
+                else if (themeMode == 2) st = winrt::Microsoft::UI::Composition::SystemBackdrops::SystemBackdropTheme::Dark;
+                m_config.Theme(st);
+            }
+            if (m_acrylic) {
+                m_acrylic.TintColor(tintColor);
+                m_acrylic.TintOpacity(tintOpacity);
+                m_acrylic.LuminosityOpacity(luminosityOpacity);
+                m_acrylic.FallbackColor(fallbackColor);
+            } else if (m_mica) {
+                m_mica.TintColor(tintColor);
+                m_mica.TintOpacity(tintOpacity);
+                m_mica.LuminosityOpacity(luminosityOpacity);
+                m_mica.FallbackColor(fallbackColor);
+            }
+        } catch (...) {}
+    }
+
+    void OnTargetConnected(winrt::Microsoft::UI::Composition::ICompositionSupportsSystemBackdrop const& target,
+                           mux::XamlRoot const& xamlRoot) {
+        muxm::SystemBackdropT<CustomMaterialBackdrop>::OnTargetConnected(target, xamlRoot);
+        m_config = GetDefaultSystemBackdropConfiguration(target, xamlRoot);
+        if (m_mode == Mode::Acrylic) {
+            if (winrt::Microsoft::UI::Composition::SystemBackdrops::DesktopAcrylicController::IsSupported()) {
+                m_acrylic = winrt::Microsoft::UI::Composition::SystemBackdrops::DesktopAcrylicController();
+                m_acrylic.AddSystemBackdropTarget(target);
+                m_acrylic.SetSystemBackdropConfiguration(m_config);
+            }
+        } else {
+            if (winrt::Microsoft::UI::Composition::SystemBackdrops::MicaController::IsSupported()) {
+                m_mica = winrt::Microsoft::UI::Composition::SystemBackdrops::MicaController();
+                if (m_mode == Mode::MicaAlt) {
+                    m_mica.Kind(winrt::Microsoft::UI::Composition::SystemBackdrops::MicaKind::BaseAlt);
+                }
+                m_mica.AddSystemBackdropTarget(target);
+                m_mica.SetSystemBackdropConfiguration(m_config);
+            }
+        }
+        ApplyParams(m_tintColor, m_tintOpacity, m_luminosityOpacity, m_fallbackColor, m_themeMode);
+    }
+
+    void OnTargetDisconnected(winrt::Microsoft::UI::Composition::ICompositionSupportsSystemBackdrop const& target) {
+        muxm::SystemBackdropT<CustomMaterialBackdrop>::OnTargetDisconnected(target);
+        try {
+            if (m_acrylic) { m_acrylic.Close(); m_acrylic = nullptr; }
+            if (m_mica) { m_mica.Close(); m_mica = nullptr; }
+        } catch (...) {}
+        m_config = nullptr;
+    }
+
+    void OnDefaultSystemBackdropConfigurationChanged(
+        winrt::Microsoft::UI::Composition::ICompositionSupportsSystemBackdrop const& target,
+        mux::XamlRoot const& xamlRoot) {
+        if (m_config) {
+            try {
+                auto newCfg = GetDefaultSystemBackdropConfiguration(target, xamlRoot);
+                if (newCfg) {
+                    m_config = newCfg;
+                    if (m_acrylic) m_acrylic.SetSystemBackdropConfiguration(m_config);
+                    if (m_mica) m_mica.SetSystemBackdropConfiguration(m_config);
+                    // The default configuration follows the system theme, so
+                    // adopting it would clobber an Advanced Colors Light/Dark
+                    // override. Re-apply the stored params/theme on top.
+                    ApplyParams(m_tintColor, m_tintOpacity, m_luminosityOpacity, m_fallbackColor,
+                                m_themeMode);
+                }
+            } catch (...) {}
+        }
+    }
+};
+
 struct MaterialState {
     winrt::weak_ref<winrt::Microsoft::UI::Xaml::Hosting::DesktopWindowXamlSource> src;
     winrt::weak_ref<muxc::Panel> panel;
     muxm::Brush savedBrush{nullptr};
     muxm::SolidColorBrush tintBrush{nullptr};
-    winrt::Windows::UI::Color tint{};
+    winrt::com_ptr<CustomMaterialBackdrop> customBackdrop;
+    winrt::Windows::UI::Color lastColor{};
+    bool hasLastColor = false;
     std::wstring applied;
     InstanceHandle root = 0;
 };
 static thread_local std::vector<MaterialState> t_material;
 
-// Dia tints each space/profile with a gradient on SidebarFloatingTint. Reuse
-// that colour as the material tint so the backdrop follows the active theme
-// instead of staying the neutral grey Dia paints behind the chrome.
-static bool ThemeTintColor(winrt::Windows::UI::Color& out) {
+// Picks the most saturated visible colour out of a brush. Dia's space colours
+// are strong hues, while the surrounding chrome is neutral grey/white.
+static bool MostSaturatedBrushColor(const muxm::Brush& bg, winrt::Windows::UI::Color& out) {
+    std::vector<winrt::Windows::UI::Color> stops;
+    if (auto sb = bg.try_as<muxm::SolidColorBrush>()) {
+        stops.push_back(sb.Color());
+    } else if (auto gb = bg.try_as<muxm::GradientBrush>()) {
+        for (auto const& stop : gb.GradientStops()) stops.push_back(stop.Color());
+    }
+    bool found = false;
+    int bestSat = -1;
+    for (auto c : stops) {
+        if (c.A < 0x40) continue;
+        int sat = (std::max)({c.R, c.G, c.B}) - (std::min)({c.R, c.G, c.B});
+        if (sat > bestSat) {
+            bestSat = sat;
+            out = c;
+            found = true;
+        }
+    }
+    return found;
+}
+
+// Top-tab layout has no SidebarFloatingTint, but Dia still paints the space
+// colour on the space dots and the locally painted tab-strip chrome. Read the
+// strongest local colour there so the backdrop follows the active space
+// instead of falling back to the Windows accent (which reads as a blue wash
+// next to a coloured Dia logo).
+static bool TopTabTintColor(winrt::Windows::UI::Color& out) {
+    bool found = false;
+    int bestSat = 23;  // ignore near-grey chrome colours
+    winrt::Windows::UI::Color best{};
+    std::wstring bestName;
+    std::wstring curSource;
+    auto consider = [&](const muxm::Brush& brush) {
+        winrt::Windows::UI::Color c{};
+        if (!MostSaturatedBrushColor(brush, c)) return;
+        if (c.A < 0x40) return;
+        int sat = (std::max)({c.R, c.G, c.B}) - (std::min)({c.R, c.G, c.B});
+        if (sat <= bestSat) return;
+        bestSat = sat;
+        best = c;
+        bestName = curSource;
+        found = true;
+    };
+
+    auto visit = [&](const wchar_t* name, const mux::DependencyObject& root) {
+        curSource = name;
+        std::vector<mux::DependencyObject> stack{root};
+        int guard = 0;
+        while (!stack.empty() && guard++ < 400) {
+            auto cur = stack.back();
+            stack.pop_back();
+            try {
+                if (auto b = cur.try_as<muxc::Border>()) {
+                    consider(b.Background());
+                } else if (auto g = cur.try_as<muxc::Grid>()) {
+                    consider(g.Background());
+                } else if (auto p = cur.try_as<muxc::Panel>()) {
+                    consider(p.Background());
+                } else if (auto sh = cur.try_as<muxsh::Shape>()) {
+                    consider(sh.Fill());
+                } else if (auto tb = cur.try_as<muxc::TextBlock>()) {
+                    auto brush = tb.ReadLocalValue(muxc::TextBlock::ForegroundProperty()).try_as<muxm::Brush>();
+                    consider(brush);
+                } else if (auto fi = cur.try_as<muxc::FontIcon>()) {
+                    auto brush = fi.ReadLocalValue(muxc::IconElement::ForegroundProperty()).try_as<muxm::Brush>();
+                    consider(brush);
+                }
+            } catch (...) {}
+            int n = muxm::VisualTreeHelper::GetChildrenCount(cur);
+            for (int i = 0; i < n && stack.size() < 400; ++i) {
+                try { stack.push_back(muxm::VisualTreeHelper::GetChild(cur, i)); } catch (...) {}
+            }
+        }
+    };
+
+    // Space dots first (one per space, the active one carries the space hue),
+    // then the tab-strip chrome Dia colours for the active space.
+    for (const wchar_t* name : {L"SpaceIndicatorsPanel", L"SpaceIndicatorsViewport", L"SpaceSwitcherButton",
+                                L"SpaceSwitcherHost", L"TabStripContentHost", L"TabStripContentInset",
+                                L"TabStripInset"}) {
+        if (found) break;
+        for (auto h : FindNodes(name)) {
+            auto fe = Obj<mux::FrameworkElement>(h);
+            if (!fe) continue;
+            visit(name, fe);
+            if (found) break;
+        }
+    }
+
+    if (found) out = best;
+    if (found) Log(L"tint: top-tab space colour #%02X%02X%02X%02X from '%s'", out.A, out.R, out.G, out.B, bestName.c_str());
+    return found;
+}
+
+static bool DiaNativeTintColor(winrt::Windows::UI::Color& out) {
     for (auto h : FindNodes(L"SidebarFloatingTint")) {
         auto border = Obj<muxc::Border>(h);
         if (!border) continue;
         try {
-            auto bg = border.Background();
-            std::vector<winrt::Windows::UI::Color> stops;
-            if (auto sb = bg.try_as<muxm::SolidColorBrush>()) {
-                stops.push_back(sb.Color());
-            } else if (auto gb = bg.try_as<muxm::GradientBrush>()) {
-                for (auto const& stop : gb.GradientStops()) stops.push_back(stop.Color());
-            }
-            bool found = false;
-            int bestSat = -1;
-            winrt::Windows::UI::Color best{};
-            for (auto c : stops) {
-                if (c.A < 0x40) continue;
-                int sat = (std::max)({c.R, c.G, c.B}) - (std::min)({c.R, c.G, c.B});
-                if (sat > bestSat) {
-                    bestSat = sat;
-                    best = c;
-                    found = true;
-                }
-            }
-            if (found) {
-                out = best;
+            if (MostSaturatedBrushColor(border.Background(), out)) {
                 return true;
             }
         } catch (...) {}
     }
-    try {
-        // No Dia palette yet: use the Windows accent rather than a grey wash.
-        static winrt::Windows::UI::ViewManagement::UISettings settings;
-        out = settings.GetColorValue(winrt::Windows::UI::ViewManagement::UIColorType::Accent);
-        return out.A != 0;
-    } catch (...) {}
+    return TopTabTintColor(out);
+}
+
+// Dia tints each space/profile with a gradient on SidebarFloatingTint. Reuse
+// that colour as the material tint and persist it across sidebar toggles and
+// restarts, without falling back to the Windows accent colour.
+static bool ThemeTintColor(winrt::Windows::UI::Color& out) {
+    if (AdvancedColors::GetActiveTintColor(out)) {
+        return true;
+    }
+
+    static thread_local winrt::Windows::UI::Color s_persisted{};
+    static thread_local bool s_hasPersisted = false;
+    static thread_local bool s_loadedFromCfg = false;
+
+    if (!s_loadedFromCfg) {
+        s_loadedFromCfg = true;
+        wchar_t buf[32]{};
+        GetPrivateProfileStringW(L"tweaks", L"lastProfileTint", L"", buf, _countof(buf), g_configPath);
+        unsigned int rgb = 0;
+        if (buf[0] == L'#' && swscanf_s(buf + 1, L"%x", &rgb) == 1) {
+            s_persisted = winrt::Windows::UI::Color{
+                255,
+                static_cast<uint8_t>((rgb >> 16) & 0xFF),
+                static_cast<uint8_t>((rgb >> 8) & 0xFF),
+                static_cast<uint8_t>(rgb & 0xFF)};
+            s_hasPersisted = true;
+        }
+    }
+
+    auto savePersisted = [&](winrt::Windows::UI::Color c) {
+        c.A = 255;
+        if (!s_hasPersisted || s_persisted != c) {
+            s_persisted = c;
+            s_hasPersisted = true;
+            wchar_t hex[16]{};
+            swprintf_s(hex, L"#%02X%02X%02X", c.R, c.G, c.B);
+            WritePrivateProfileStringW(L"tweaks", L"lastProfileTint", hex, g_configPath);
+            Log(L"tint: persisted profile colour %s", hex);
+        }
+    };
+
+    for (auto h : FindNodes(L"SidebarFloatingTint")) {
+        auto border = Obj<muxc::Border>(h);
+        if (!border) continue;
+        try {
+            if (MostSaturatedBrushColor(border.Background(), out)) {
+                savePersisted(out);
+                return true;
+            }
+        } catch (...) {}
+    }
+    if (TopTabTintColor(out)) {
+        savePersisted(out);
+        return true;
+    }
+    if (s_hasPersisted) {
+        out = s_persisted;
+        return true;
+    }
     return false;
 }
 
-// The tint has to stay translucent: Mica/Acrylic still provide the backdrop,
-// this brush only adds the space/profile colour on top of it.
-static constexpr uint8_t kMaterialTintAlpha = 0x66;
-// "Translucent sidebar" asks for the Settings window's see-through look while
-// the sidebar is open, so the tint thins out there but keeps the same RGB (the
-// space colour) and stays stronger when the sidebar is hidden. The Tune-ups
-// slider decides how far it thins out (100 % = this floor).
-static constexpr uint8_t kTranslucentTintAlpha = 0x00;
+static winrt::Windows::UI::Color BlendColor(winrt::Windows::UI::Color base,
+                                            winrt::Windows::UI::Color over,
+                                            double t) {
+    auto lerp = [t](uint8_t a, uint8_t b) -> uint8_t {
+        int v = static_cast<int>(a + (b - a) * t + 0.5);
+        if (v < 0) v = 0;
+        if (v > 255) v = 255;
+        return static_cast<uint8_t>(v);
+    };
+    return winrt::Windows::UI::Color{255, lerp(base.R, over.R), lerp(base.G, over.G), lerp(base.B, over.B)};
+}
 
 static std::wstring DescribeBrush(const muxm::Brush& brush);
 
-// Tune-ups "Translucency" slider: 0 % keeps the space colour, 100 % leaves
-// just the backdrop while the sidebar is open. With the sidebar hidden the
-// tint stays at its full strength so the chrome does not wash out.
-static uint8_t MaterialTintAlpha(bool sidebarOpen) {
-    if (!sidebarOpen) return kMaterialTintAlpha;
+static winrt::Windows::UI::Color ComputeMaterialOverlay(bool hasProfileTint,
+                                                        winrt::Windows::UI::Color profileColor,
+                                                        bool isLight) {
     int transparency = g_materialTransparency.load();
     if (transparency < 0) transparency = 0;
     if (transparency > 100) transparency = 100;
-    int alpha = (static_cast<int>(kMaterialTintAlpha) * (100 - transparency) +
-                 static_cast<int>(kTranslucentTintAlpha) * transparency + 50) /
-                100;
-    if (alpha < 0) alpha = 0;
-    if (alpha > 0xFF) alpha = 0xFF;
-    return static_cast<uint8_t>(alpha);
+
+    int blur = g_materialBlur.load();
+    if (blur < 0) blur = 0;
+    if (blur > 100) blur = 100;
+
+    if (hasProfileTint) {
+        // Keep the profile hue vibrant instead of mixing it with near-black (#181818):
+        // blur softly lifts the tint into a frosted glass hue, and 100% translucency
+        // still preserves a visible 0x28 tint so the profile colour never vanishes.
+        int tintAlpha = 0x10 + ((0xCC - 0x10) * (100 - transparency) + 50) / 100;
+        int blurExtra = (0x10 * blur + 50) / 100;
+        winrt::Windows::UI::Color frost = isLight
+            ? winrt::Windows::UI::Color{255, 0xF5, 0xF5, 0xF7}
+            : BlendColor(profileColor, winrt::Windows::UI::Color{255, 0xC8, 0xD2, 0xE0}, 0.35);
+        double blurMix = (blur / 100.0) * 0.38;
+        winrt::Windows::UI::Color color = BlendColor(profileColor, frost, blurMix);
+        color.A = static_cast<uint8_t>((std::min)(0xD8, tintAlpha + blurExtra));
+        return color;
+    }
+
+    winrt::Windows::UI::Color neutral = isLight
+        ? winrt::Windows::UI::Color{255, 0xF3, 0xF3, 0xF3}
+        : winrt::Windows::UI::Color{255, 0x2C, 0x2E, 0x33};
+    int tintAlpha = 0x10 + ((0x80 - 0x10) * (100 - transparency) + 50) / 100;
+    int blurExtra = (0x34 * blur + 50) / 100;
+    neutral.A = static_cast<uint8_t>((std::min)(0xB0, tintAlpha + blurExtra));
+    return neutral;
+}
+
+struct RootBorderSaved {
+    winrt::weak_ref<mux::DependencyObject> el;
+    mux::Thickness thickness{};
+};
+static thread_local std::vector<RootBorderSaved> t_rootBorders;
+
+static void UpdateWindowRootBorder(const winrt::Microsoft::UI::Xaml::Hosting::DesktopWindowXamlSource& src,
+                                   bool removeBorder) {
+    if (!removeBorder) {
+        for (auto& rb : t_rootBorders) {
+            auto el = rb.el.get();
+            if (!el) continue;
+            try {
+                if (auto b = el.try_as<muxc::Border>()) b.BorderThickness(rb.thickness);
+                else if (auto g = el.try_as<muxc::Grid>()) g.BorderThickness(rb.thickness);
+                else if (auto cp = el.try_as<muxc::ContentPresenter>()) cp.BorderThickness(rb.thickness);
+            } catch (...) {}
+        }
+        t_rootBorders.clear();
+        return;
+    }
+    if (!src) return;
+    try {
+        auto rootEl = src.Content();
+        if (!rootEl) return;
+        static thread_local std::set<void*> s_loggedSrcTree;
+        bool dumpRoot = s_loggedSrcTree.insert(winrt::get_abi(src)).second;
+
+        std::vector<mux::DependencyObject> queue{rootEl};
+        for (size_t idx = 0; idx < queue.size() && idx < 300; ++idx) {
+            auto cur = queue[idx];
+            if (dumpRoot) {
+                if (auto fe = cur.try_as<mux::FrameworkElement>()) {
+                    if (fe.ActualWidth() >= 300.0 && fe.ActualHeight() >= 200.0) {
+                        auto m = fe.Margin();
+                        std::wstring binfo;
+                        if (auto b = cur.try_as<muxc::Border>()) {
+                            auto bt = b.BorderThickness();
+                            auto cr = b.CornerRadius();
+                            binfo = L" bt=" + std::to_wstring((int)bt.Left) + L"," + std::to_wstring((int)bt.Top) +
+                                    L"," + std::to_wstring((int)bt.Right) + L"," + std::to_wstring((int)bt.Bottom) +
+                                    L" cr=" + std::to_wstring((int)cr.TopLeft) +
+                                    L" bg=" + DescribeBrush(b.Background()) +
+                                    L" bb=" + DescribeBrush(b.BorderBrush());
+                        } else if (auto g = cur.try_as<muxc::Grid>()) {
+                            auto bt = g.BorderThickness();
+                            auto cr = g.CornerRadius();
+                            binfo = L" bt=" + std::to_wstring((int)bt.Left) + L"," + std::to_wstring((int)bt.Top) +
+                                    L"," + std::to_wstring((int)bt.Right) + L"," + std::to_wstring((int)bt.Bottom) +
+                                    L" cr=" + std::to_wstring((int)cr.TopLeft) +
+                                    L" bg=" + DescribeBrush(g.Background()) +
+                                    L" bb=" + DescribeBrush(g.BorderBrush());
+                        } else if (auto ct = cur.try_as<muxc::Control>()) {
+                            auto bt = ct.BorderThickness();
+                            binfo = L" bt=" + std::to_wstring((int)bt.Left) + L"," + std::to_wstring((int)bt.Top) +
+                                    L"," + std::to_wstring((int)bt.Right) + L"," + std::to_wstring((int)bt.Bottom) +
+                                    L" bg=" + DescribeBrush(ct.Background()) +
+                                    L" bb=" + DescribeBrush(ct.BorderBrush());
+                        } else if (auto rc = cur.try_as<muxsh::Rectangle>()) {
+                            binfo = L" stroke=" + std::to_wstring((int)rc.StrokeThickness()) +
+                                    L" sb=" + DescribeBrush(rc.Stroke()) +
+                                    L" fill=" + DescribeBrush(rc.Fill());
+                        }
+                        Log(L"rootTree[%zu]: '%s' (%s) %.0fx%.0f margin=%.0f,%.0f,%.0f,%.0f%s",
+                            idx, std::wstring(fe.Name()).c_str(),
+                            std::wstring(winrt::get_class_name(cur)).c_str(),
+                            fe.ActualWidth(), fe.ActualHeight(),
+                            m.Left, m.Top, m.Right, m.Bottom, binfo.c_str());
+                    }
+                }
+            }
+            auto checkBorder = [&](auto&& typed) {
+                auto bt = typed.BorderThickness();
+                if ((bt.Left > 0 || bt.Top > 0 || bt.Right > 0 || bt.Bottom > 0) &&
+                    bt.Left <= 2.0 && bt.Top <= 2.0 && bt.Right <= 2.0 && bt.Bottom <= 2.0) {
+                    if (auto fe = cur.try_as<mux::FrameworkElement>()) {
+                        // Only strip outer window-sized borders, never inner cards/buttons.
+                        if (fe.ActualWidth() >= 300.0 && fe.ActualHeight() >= 200.0) {
+                            bool already = false;
+                            for (auto& rb : t_rootBorders) {
+                                if (rb.el.get() == cur) { already = true; break; }
+                            }
+                            if (!already) {
+                                t_rootBorders.push_back({winrt::make_weak(cur), bt});
+                                Log(L"windowBorder: zeroed XAML border on '%s' (%s) %.0fx%.0f thickness=%.0f,%.0f,%.0f,%.0f",
+                                    std::wstring(fe.Name()).c_str(),
+                                    std::wstring(winrt::get_class_name(cur)).c_str(),
+                                    fe.ActualWidth(), fe.ActualHeight(),
+                                    bt.Left, bt.Top, bt.Right, bt.Bottom);
+                            }
+                            typed.BorderThickness(mux::Thickness{0, 0, 0, 0});
+                        }
+                    }
+                }
+            };
+            if (auto b = cur.try_as<muxc::Border>()) checkBorder(b);
+            else if (auto g = cur.try_as<muxc::Grid>()) checkBorder(g);
+            else if (auto cp = cur.try_as<muxc::ContentPresenter>()) checkBorder(cp);
+            else if (auto ct = cur.try_as<muxc::Control>()) checkBorder(ct);
+
+            if (auto fe = cur.try_as<mux::FrameworkElement>()) {
+                std::wstring n(fe.Name());
+                if (n == L"SidebarBorder" || n == L"ContentGroup") continue;
+            }
+            int n = muxm::VisualTreeHelper::GetChildrenCount(cur);
+            for (int i = 0; i < n && queue.size() < 300; ++i) {
+                queue.push_back(muxm::VisualTreeHelper::GetChild(cur, i));
+            }
+        }
+    } catch (...) {}
 }
 
 static void UpdateWindowMaterial() {
@@ -3009,15 +3530,16 @@ static void UpdateWindowMaterial() {
         t_material.push_back(m);
     }
 
+    winrt::Windows::UI::Color profileColor{};
+    bool hasProfileTint = on && ThemeTintColor(profileColor);
+    bool backdropChanged = false;
+
     for (auto& m : t_material) {
         auto src = m.src.get();
         if (!src) continue;
 
         std::wstring want = on ? kind : L"";
         bool sidebarOpen = g_translucentSidebar.load() && IsSidebarOpen();
-        // Requested "more transparent" with a visible sidebar: Mica's darkened
-        // wallpaper is too subtle there, so use Acrylic for that state while the
-        // chosen material still governs the rest.
         std::wstring effective = want;
         if (sidebarOpen && (want == L"mica" || want == L"micaalt" || want == L"micaAlt"))
             effective = L"acrylic";
@@ -3033,35 +3555,89 @@ static void UpdateWindowMaterial() {
         if (m.applied != effective) {
             if (effective.empty()) {
                 src.SystemBackdrop(nullptr);
+                m.customBackdrop = nullptr;
                 if (panel) panel.Background(m.savedBrush);
+                m.hasLastColor = false;
             } else {
-                if (effective == L"acrylic") {
-                    src.SystemBackdrop(muxm::DesktopAcrylicBackdrop());
-                } else {
-                    muxm::MicaBackdrop mica;
-                    if (effective == L"micaalt" || effective == L"micaAlt") {
-                        mica.Kind(winrt::Microsoft::UI::Composition::SystemBackdrops::MicaKind::BaseAlt);
-                    }
-                    src.SystemBackdrop(mica);
-                }
+                auto mode = CustomMaterialBackdrop::Mode::Mica;
+                if (effective == L"acrylic") mode = CustomMaterialBackdrop::Mode::Acrylic;
+                else if (effective == L"micaalt" || effective == L"micaAlt") mode = CustomMaterialBackdrop::Mode::MicaAlt;
+                m.customBackdrop = winrt::make_self<CustomMaterialBackdrop>(mode);
+                src.SystemBackdrop(*m.customBackdrop);
             }
             m.applied = effective;
+            backdropChanged = true;
             Log(L"windowMaterial: %s", effective.empty() ? L"off" : effective.c_str());
         }
 
+        UpdateWindowRootBorder(src, on || g_edgeToEdge.load());
+
         if (on && panel) {
-            winrt::Windows::UI::Color color{};
-            if (ThemeTintColor(color)) {
-                color.A = MaterialTintAlpha(sidebarOpen);
-                if (!m.tintBrush) m.tintBrush = muxm::SolidColorBrush(color);
-                else if (m.tintBrush.Color() != color) m.tintBrush.Color(color);
-                m.tint = color;
-                if (panel.Background() != m.tintBrush) panel.Background(m.tintBrush);
-            } else if (panel.Background() != m.savedBrush) {
-                // No colour available: keep the backdrop visible without a tint.
-                panel.Background(nullptr);
+            bool isLight = false;
+            try {
+                if (auto fe = panel.try_as<mux::FrameworkElement>()) {
+                    isLight = (fe.ActualTheme() == mux::ElementTheme::Light);
+                }
+            } catch (...) {}
+            // An explicit Theme mode or Advanced Colors Light/Dark choice wins
+            // over the element's current ActualTheme (which lags a just-applied
+            // theme change).
+            int advThemeMode = (g_themeMode.load() != 0) ? g_themeMode.load()
+                                                         : AdvancedColors::GetActiveThemeMode();
+            if (advThemeMode == 1) isLight = true;
+            else if (advThemeMode == 2) isLight = false;
+
+            int transparency = g_materialTransparency.load();
+            if (transparency < 0) transparency = 0;
+            if (transparency > 100) transparency = 100;
+            int blur = g_materialBlur.load();
+            if (blur < 0) blur = 0;
+            if (blur > 100) blur = 100;
+
+            winrt::Windows::UI::Color baseTint = hasProfileTint
+                ? profileColor
+                : (isLight ? winrt::Windows::UI::Color{255, 0xF3, 0xF3, 0xF3}
+                           : winrt::Windows::UI::Color{255, 0x2C, 0x2E, 0x33});
+            winrt::Windows::UI::Color fallback = hasProfileTint
+                ? BlendColor(profileColor, isLight ? winrt::Windows::UI::Color{255, 0xF3, 0xF3, 0xF3}
+                                                   : winrt::Windows::UI::Color{255, 0x24, 0x26, 0x2C}, 0.40)
+                : (isLight ? winrt::Windows::UI::Color{255, 0xF3, 0xF3, 0xF3}
+                           : winrt::Windows::UI::Color{255, 0x24, 0x26, 0x2C});
+
+            // Drive DesktopAcrylicController / MicaController TintOpacity & LuminosityOpacity
+            // directly from the Translucency and Blur sliders so see-throughness scales cleanly.
+            double opacityFactor = std::pow((100.0 - transparency) / 100.0, 1.25);
+            float tintOpacity = hasProfileTint
+                ? static_cast<float>(0.03 + 0.85 * opacityFactor)
+                : static_cast<float>(0.02 + 0.72 * opacityFactor);
+            float luminosityOpacity = static_cast<float>(
+                0.08 + 0.72 * (blur / 100.0) * (0.25 + 0.75 * opacityFactor));
+
+            if (m.customBackdrop) {
+                int effMode = (g_themeMode.load() != 0) ? g_themeMode.load()
+                                                        : AdvancedColors::GetActiveThemeMode();
+                m.customBackdrop->ApplyParams(baseTint, tintOpacity, luminosityOpacity, fallback,
+                                              effMode);
             }
+
+            // Keep WindowBackgroundPanel nearly clear (1/255 alpha, hit-testable) so the
+            // native SystemBackdrop controller owns the see-throughness without double-tinting.
+            winrt::Windows::UI::Color color{1, baseTint.R, baseTint.G, baseTint.B};
+            if (!m.tintBrush) {
+                m.tintBrush = muxm::SolidColorBrush(color);
+                m.lastColor = color;
+                m.hasLastColor = true;
+            } else if (!m.hasLastColor || m.lastColor != color) {
+                m.tintBrush.Color(color);
+                m.lastColor = color;
+                m.hasLastColor = true;
+            }
+            if (panel.Background() != m.tintBrush) panel.Background(m.tintBrush);
         }
+    }
+
+    if (backdropChanged) {
+        ApplyDwmToProcessWindows();
     }
 
     if (!on)
@@ -3152,11 +3728,32 @@ static uint32_t BrushSignature(const muxm::Brush& brush) {
     return h;
 }
 
-static muxm::Brush CloneBrushWithAlpha(const muxm::Brush& src, uint8_t alpha) {
+static void ComputeSidebarMaterialParams(uint8_t& outAlpha, int& outBlur) {
+    int t = g_materialTransparency.load();
+    if (t < 0) t = 0;
+    if (t > 100) t = 100;
+    int b = g_materialBlur.load();
+    if (b < 0) b = 0;
+    if (b > 100) b = 100;
+    // Reduce profile/space gradient alpha as translucency increases (0x18 at 100%
+    // to 0xE8 at 0%), so high translucency clearly reveals the window backdrop.
+    int alpha = 0x18 + ((0xE8 - 0x18) * (100 - t) + 50) / 100 + (0x10 * b + 50) / 100;
+    if (alpha > 0xF0) alpha = 0xF0;
+    outAlpha = static_cast<uint8_t>(alpha);
+    outBlur = b;
+}
+
+static winrt::Windows::UI::Color FrostColorStop(winrt::Windows::UI::Color c, int blur) {
+    if (blur <= 0) return c;
+    winrt::Windows::UI::Color lift = BlendColor(c, winrt::Windows::UI::Color{255, 0xD0, 0xD8, 0xE4}, 0.32);
+    return BlendColor(c, lift, (blur / 100.0) * 0.30);
+}
+
+static muxm::Brush CloneBrushWithMaterial(const muxm::Brush& src, uint8_t alpha, int blur) {
     if (!src) return nullptr;
     try {
         if (auto sb = src.try_as<muxm::SolidColorBrush>()) {
-            auto c = sb.Color();
+            auto c = FrostColorStop(sb.Color(), blur);
             c.A = alpha;
             return muxm::SolidColorBrush(c);
         }
@@ -3167,7 +3764,7 @@ static muxm::Brush CloneBrushWithAlpha(const muxm::Brush& src, uint8_t alpha) {
             out.MappingMode(lg.MappingMode());
             out.SpreadMethod(lg.SpreadMethod());
             for (auto const& st : lg.GradientStops()) {
-                auto c = st.Color();
+                auto c = FrostColorStop(st.Color(), blur);
                 c.A = alpha;
                 muxm::GradientStop copy;
                 copy.Color(c);
@@ -3185,6 +3782,8 @@ struct SidebarPaintState {
     muxm::Brush saved{nullptr};
     muxm::Brush applied{nullptr};
     uint32_t signature = 0;
+    uint8_t lastAlpha = 0;
+    int lastBlur = -1;
     bool valid = false;
 };
 static thread_local SidebarPaintState t_sidebarPaint;
@@ -3201,6 +3800,10 @@ static void UpdateSidebarTranslucency() {
         }
         return;
     }
+
+    uint8_t targetAlpha = kSidebarPaintAlpha;
+    int targetBlur = 0;
+    ComputeSidebarMaterialParams(targetAlpha, targetBlur);
 
     auto el = t_sidebarPaint.el.get();
     if (!el || !t_sidebarPaint.valid) {
@@ -3219,6 +3822,9 @@ static void UpdateSidebarTranslucency() {
         // opaque one so the gradient stays but Mica/Acrylic shows through.
         for (auto h : FindNodes(L"SidebarBorder")) {
             for (auto p = GetParentHandle(h); p; p = GetParentHandle(p)) {
+                // Never hijack WindowBackgroundPanel (ClientAreaPresenter > Grid):
+                // UpdateWindowMaterial() owns that brush.
+                if (GetNodeName(GetParentHandle(p)) == L"ClientAreaPresenter") break;
                 auto fe = Obj<mux::FrameworkElement>(p);
                 auto dep = Obj<mux::DependencyObject>(p);
                 if (!fe || !dep) continue;
@@ -3268,7 +3874,9 @@ static void UpdateSidebarTranslucency() {
         t_sidebarPaint.el = winrt::make_weak(best);
         t_sidebarPaint.saved = GetElBackground(best);
         t_sidebarPaint.signature = BrushSignature(t_sidebarPaint.saved);
-        t_sidebarPaint.applied = CloneBrushWithAlpha(t_sidebarPaint.saved, kSidebarPaintAlpha);
+        t_sidebarPaint.lastAlpha = targetAlpha;
+        t_sidebarPaint.lastBlur = targetBlur;
+        t_sidebarPaint.applied = CloneBrushWithMaterial(t_sidebarPaint.saved, targetAlpha, targetBlur);
         t_sidebarPaint.valid = t_sidebarPaint.applied != nullptr;
         el = best;
         Log(L"sidebar paint: fading '%s' with %s",
@@ -3278,20 +3886,23 @@ static void UpdateSidebarTranslucency() {
 
     if (!el || !t_sidebarPaint.valid) return;
 
-    // Dia may swap the brush when the profile/space colour changes: follow it.
+    // Dia may swap the brush when the profile/space colour changes, or the user
+    // may move the material translucency/blur sliders: follow both.
     auto current = GetElBackground(el);
+    bool slidersChanged = (t_sidebarPaint.lastAlpha != targetAlpha || t_sidebarPaint.lastBlur != targetBlur);
     if (current != t_sidebarPaint.applied) {
         t_sidebarPaint.saved = current;
         t_sidebarPaint.signature = BrushSignature(current);
-        t_sidebarPaint.applied = CloneBrushWithAlpha(current, kSidebarPaintAlpha);
+        t_sidebarPaint.lastAlpha = targetAlpha;
+        t_sidebarPaint.lastBlur = targetBlur;
+        t_sidebarPaint.applied = CloneBrushWithMaterial(current, targetAlpha, targetBlur);
         if (!t_sidebarPaint.applied) { t_sidebarPaint = {}; return; }
-    } else {
-        uint32_t sig = BrushSignature(t_sidebarPaint.saved);
-        if (sig != t_sidebarPaint.signature) {
-            t_sidebarPaint.signature = sig;
-            t_sidebarPaint.applied = CloneBrushWithAlpha(t_sidebarPaint.saved, kSidebarPaintAlpha);
-            if (!t_sidebarPaint.applied) { t_sidebarPaint = {}; return; }
-        }
+    } else if (slidersChanged || BrushSignature(t_sidebarPaint.saved) != t_sidebarPaint.signature) {
+        t_sidebarPaint.signature = BrushSignature(t_sidebarPaint.saved);
+        t_sidebarPaint.lastAlpha = targetAlpha;
+        t_sidebarPaint.lastBlur = targetBlur;
+        t_sidebarPaint.applied = CloneBrushWithMaterial(t_sidebarPaint.saved, targetAlpha, targetBlur);
+        if (!t_sidebarPaint.applied) { t_sidebarPaint = {}; return; }
     }
     if (current != t_sidebarPaint.applied) {
         try { SetElBackground(el, t_sidebarPaint.applied); } catch (...) {}
@@ -3712,9 +4323,224 @@ static void MakeSubtreeClear(const mux::DependencyObject& root, int depth = 0) {
     }
 }
 
+static bool IsSidebarNodeName(std::wstring_view name) {
+    return name == L"SidebarBorder" || name == L"SidebarFloatingSurface" ||
+           name == L"SidebarFloatingTint" || name == L"ResizingSidebarHost" ||
+           name == L"DockHost" || name == L"TabListPresenter" ||
+           name == L"SpaceSwitcherHost" || name == L"SpacePagesPanel";
+}
+
+static bool HasSidebarAncestor(const mux::DependencyObject& node) {
+    try {
+        for (mux::DependencyObject p = node; p; p = muxm::VisualTreeHelper::GetParent(p)) {
+            if (auto fe = p.try_as<mux::FrameworkElement>()) {
+                if (IsSidebarNodeName(fe.Name())) return true;
+            }
+        }
+    } catch (...) {}
+    return false;
+}
+
+static bool IsNonPreviewPopupChild(const mux::UIElement& child) {
+    if (!child) return true;
+    try {
+        if (child.try_as<muxc::ToolTip>()) return true;
+        if (auto fe = child.try_as<mux::FrameworkElement>()) {
+            if (fe.Visibility() == mux::Visibility::Collapsed ||
+                fe.ActualWidth() < 1.0 || fe.ActualHeight() < 1.0) {
+                return true;
+            }
+        }
+        if (HasSidebarAncestor(child)) return true;
+        return FindVisual(child, [](const mux::DependencyObject& d) {
+            if (d.try_as<muxc::ToolTip>()) return true;
+            if (auto fe = d.try_as<mux::FrameworkElement>()) {
+                std::wstring_view n = fe.Name();
+                if (IsSidebarNodeName(n) || n == L"ActionsRow" || n == L"DownloadsFlyout") {
+                    return true;
+                }
+            }
+            return false;
+        }) != nullptr;
+    } catch (...) {}
+    return false;
+}
+
+// Dia shows the Morning Brief / artifact snapshot in a preview popup on top of
+// the page. Our dark scrim already darkens the wallpaper, and Dia's own popup
+// dimming stacks on it so the window reads as flat grey-black behind the card.
+// Step the scrim aside while such a popup is up so the painting stays visible.
+static bool ArtifactPreviewOpen() {
+    static thread_local bool lastState = false;
+    bool open = false;
+    for (const wchar_t* name :
+         {L"PreviewPopupView", L"CliaBriefPreviewView", L"ChromeBorder", L"PreviewImage"}) {
+        if (open) break;
+        bool isGenericChrome = (std::wstring_view(name) == L"ChromeBorder");
+        for (auto h : FindNodes(name)) {
+            auto fe = Obj<mux::FrameworkElement>(h);
+            if (!fe) continue;
+            try {
+                if (fe.Visibility() != mux::Visibility::Collapsed && fe.ActualWidth() >= 1.0 &&
+                    fe.ActualHeight() >= 1.0) {
+                    if (isGenericChrome && HasSidebarAncestor(fe)) continue;
+                    open = true;
+                    break;
+                }
+            } catch (...) {}
+        }
+    }
+    if (!open) {
+        // Dia also shows the Morning Brief as an open popup; detect any open one,
+        // excluding the floating sidebar, tooltips, and tab/downloads flyouts.
+        std::vector<InstanceHandle> popups;
+        {
+            std::lock_guard<std::recursive_mutex> lock(g_mx);
+            for (const auto& [handle, node] : g_nodes) {
+                if (node.type == L"Microsoft.UI.Xaml.Controls.Primitives.Popup") {
+                    popups.push_back(handle);
+                }
+            }
+        }
+        for (auto handle : popups) {
+            auto popup = Obj<muxc::Primitives::Popup>(handle);
+            if (!popup) continue;
+            try {
+                if (popup.IsOpen()) {
+                    auto child = popup.Child();
+                    if (child && !IsNonPreviewPopupChild(child) && !HasSidebarAncestor(popup)) {
+                        open = true;
+                        break;
+                    }
+                }
+            } catch (...) {}
+        }
+    }
+    if (open != lastState) {
+        lastState = open;
+        Log(L"newTabPainting: artifact preview %s", open ? L"detected" : L"closed");
+    }
+    return open;
+}
+
+struct SavedOverlayBrush {
+    winrt::weak_ref<mux::DependencyObject> el;
+    muxm::Brush saved{nullptr};
+};
+struct SavedPopupOverlayMode {
+    winrt::weak_ref<muxc::Primitives::Popup> popup;
+    muxc::LightDismissOverlayMode mode{};
+};
+static thread_local std::vector<SavedOverlayBrush> t_previewDimmingBrushes;
+static thread_local std::vector<SavedPopupOverlayMode> t_previewPopupModes;
+
+static bool BrushHasVisibleAlpha(const muxm::Brush& b) {
+    if (!b) return false;
+    try {
+        if (auto sb = b.try_as<muxm::SolidColorBrush>()) return sb.Color().A > 0;
+        if (auto gb = b.try_as<muxm::GradientBrush>()) {
+            for (auto const& st : gb.GradientStops()) {
+                if (st.Color().A > 0) return true;
+            }
+            return false;
+        }
+        return true;
+    } catch (...) {}
+    return false;
+}
+
+static void ClearLargeDimmingOverlay(const mux::DependencyObject& root, int depth = 0) {
+    if (!root || depth > 3) return;
+    if (auto fe = root.try_as<mux::FrameworkElement>()) {
+        try {
+            std::wstring n(fe.Name());
+            if (n == L"ChromeBorder" || n == L"PreviewImage" || n == L"CommandBarCard") return;
+            if (fe.ActualWidth() >= 500.0 && fe.ActualHeight() >= 350.0) {
+                auto bg = GetElBackground(root);
+                if (BrushHasVisibleAlpha(bg)) {
+                    bool already = false;
+                    for (auto& s : t_previewDimmingBrushes) {
+                        if (s.el.get() == root) { already = true; break; }
+                    }
+                    if (!already) {
+                        t_previewDimmingBrushes.push_back({winrt::make_weak(root), bg});
+                        Log(L"preview: cleared full-window overlay '%s' (%.0fx%.0f, %s)",
+                            n.c_str(), fe.ActualWidth(), fe.ActualHeight(), DescribeBrush(bg).c_str());
+                    }
+                    SetElBackground(root, muxm::SolidColorBrush{winrt::Windows::UI::Color{0, 0, 0, 0}});
+                }
+            }
+        } catch (...) {}
+    }
+    int count = muxm::VisualTreeHelper::GetChildrenCount(root);
+    for (int i = 0; i < count; ++i) {
+        ClearLargeDimmingOverlay(muxm::VisualTreeHelper::GetChild(root, i), depth + 1);
+    }
+}
+
+static void SuppressPreviewDimmingOverlay(bool active) {
+    if (!active) {
+        for (auto& pm : t_previewPopupModes) {
+            if (auto p = pm.popup.get()) {
+                try { p.LightDismissOverlayMode(pm.mode); } catch (...) {}
+            }
+        }
+        t_previewPopupModes.clear();
+        for (auto& sb : t_previewDimmingBrushes) {
+            if (auto el = sb.el.get()) {
+                try { SetElBackground(el, sb.saved); } catch (...) {}
+            }
+        }
+        t_previewDimmingBrushes.clear();
+        return;
+    }
+
+    auto processPopup = [](const muxc::Primitives::Popup& popup) {
+        if (!popup) return;
+        try {
+            if (!popup.IsOpen()) return;
+            auto child = popup.Child();
+            if (!child || IsNonPreviewPopupChild(child) || HasSidebarAncestor(popup)) return;
+            auto curMode = popup.LightDismissOverlayMode();
+            if (curMode != muxc::LightDismissOverlayMode::Off) {
+                bool already = false;
+                for (auto& pm : t_previewPopupModes) {
+                    if (pm.popup.get() == popup) { already = true; break; }
+                }
+                if (!already) t_previewPopupModes.push_back({winrt::make_weak(popup), curMode});
+                popup.LightDismissOverlayMode(muxc::LightDismissOverlayMode::Off);
+            }
+            ClearLargeDimmingOverlay(child);
+        } catch (...) {}
+    };
+
+    for (auto rootHandle : BrowserRoots()) {
+        auto src = Obj<winrt::Microsoft::UI::Xaml::Hosting::DesktopWindowXamlSource>(rootHandle);
+        if (!src) continue;
+        try {
+            if (auto content = src.Content()) {
+                if (auto root = content.XamlRoot()) {
+                    for (auto const& p : muxm::VisualTreeHelper::GetOpenPopupsForXamlRoot(root)) {
+                        processPopup(p);
+                    }
+                }
+            }
+        } catch (...) {}
+    }
+
+    for (const wchar_t* hostName : {L"ArtifactEditOverlayHost", L"PreviewPopupView", L"CliaBriefPreviewView"}) {
+        for (auto h : FindNodes(hostName)) {
+            if (auto dep = Obj<mux::DependencyObject>(h)) {
+                ClearLargeDimmingOverlay(dep);
+            }
+        }
+    }
+}
+
 static void UpdateNewTabPainting() {
     bool on = g_newTabPainting.load();
     bool isNewTab = IsNewTab();
+    bool suspendScrim = on && isNewTab && ArtifactPreviewOpen();
 
     if (!on || !isNewTab) {
         if (!t_newTabStates.empty()) {
@@ -3927,6 +4753,13 @@ static void UpdateNewTabPainting() {
                 scrim.Background(scrimBrush);
                 scrim.CornerRadius(contentGroup.CornerRadius());
             }
+            auto wantVisibility = suspendScrim ? mux::Visibility::Collapsed : mux::Visibility::Visible;
+            if (scrim.Visibility() != wantVisibility) {
+                scrim.Visibility(wantVisibility);
+                Log(L"newTabPainting: scrim %s (artifact preview open=%d)",
+                    wantVisibility == mux::Visibility::Collapsed ? L"hidden" : L"restored",
+                    suspendScrim ? 1 : 0);
+            }
         }
 
         // Keep activePage transparent so ContentGroup's wallpaper & scrim shine through
@@ -3963,7 +4796,7 @@ static void UpdateNewTabPainting() {
             muxc::TextBlock tb;
             tb.Text(caption);
             tb.FontSize(11.5);
-            tb.FontFamily(muxm::FontFamily(L"Segoe UI Variable"));
+            tb.FontFamily(muxm::FontFamily(L"Segoe UI Variable Display"));
             tb.Foreground(muxm::SolidColorBrush(winrt::Windows::UI::Color{230, 255, 255, 255}));
 
             muxc::Border pill;
@@ -4570,6 +5403,8 @@ static std::vector<std::wstring> GetProfileNames() {
     return s_cached;
 }
 
+static const wchar_t* kNotoEmojiChain = L"Noto Color Emoji, Noto Color Emoji Flags, Segoe UI Emoji";
+
 static std::wstring GetProfileEmoji(const std::wstring& profileName) {
     if (profileName.empty()) return L"";
     {
@@ -4629,25 +5464,54 @@ static std::vector<muxc::Button> GetNativeSpaceButtons() {
         findBtns(host);
         if (!btns.empty()) break;
     }
+
+    // Tree order is not guaranteed to be profile order (extra buttons, or a
+    // reversed host layout, would make edge spaces unclickable by index).
+    // When every profile matches a button by automation/name, use that order.
+    auto profiles = GetProfileNames();
+    if (!profiles.empty() && btns.size() >= profiles.size()) {
+        std::vector<muxc::Button> ordered;
+        for (const auto& name : profiles) {
+            muxc::Button found{nullptr};
+            for (auto& b : btns) {
+                try {
+                    std::wstring an(muxa::AutomationProperties::GetName(b));
+                    if (an == name || std::wstring(b.Name()) == name) {
+                        found = b;
+                        break;
+                    }
+                } catch (...) {}
+            }
+            if (!found) {
+                ordered.clear();
+                break;
+            }
+            ordered.push_back(found);
+        }
+        if (!ordered.empty()) return ordered;
+    }
     return btns;
 }
 
 static void InvokeNativeSpaceButton(size_t index) {
     auto nativeBtns = GetNativeSpaceButtons();
     Log(L"[ProfileEmoji] InvokeNativeSpaceButton(%zu) - nativeBtns count = %zu", index, nativeBtns.size());
+    for (size_t bi = 0; bi < nativeBtns.size(); ++bi) {
+        try {
+            Log(L"[ProfileEmoji]   native[%zu] autoName='%s' name='%s' enabled=%d",
+                bi, std::wstring(muxa::AutomationProperties::GetName(nativeBtns[bi])).c_str(),
+                std::wstring(nativeBtns[bi].Name()).c_str(),
+                nativeBtns[bi].IsEnabled() ? 1 : 0);
+        } catch (...) {}
+    }
     if (index >= nativeBtns.size()) return;
 
     auto nb = nativeBtns[index];
-    try {
-        if (auto cmd = nb.Command()) {
-            auto param = nb.CommandParameter();
-            if (cmd.CanExecute(param)) {
-                Log(L"[ProfileEmoji] Executing Command on native button %zu", index);
-                cmd.Execute(param);
-            }
-        }
-    } catch (...) {}
-
+    // Single activation path: invoking both Command and the automation
+    // Invoke performs the button's action twice (switch there-and-back on
+    // toggle-style buttons). Prefer the automation invoke (same as a real
+    // click); fall back to Command only when no invoke provider exists.
+    bool invoked = false;
     try {
         auto peer = mux::Automation::Peers::FrameworkElementAutomationPeer::CreatePeerForElement(nb);
         if (!peer) {
@@ -4657,9 +5521,59 @@ static void InvokeNativeSpaceButton(size_t index) {
             if (auto prov = peer.try_as<winrt::Microsoft::UI::Xaml::Automation::Provider::IInvokeProvider>()) {
                 Log(L"[ProfileEmoji] Invoking IInvokeProvider on native button %zu", index);
                 prov.Invoke();
+                invoked = true;
             }
         }
     } catch (...) {}
+
+    if (!invoked) {
+        try {
+            if (auto cmd = nb.Command()) {
+                auto param = nb.CommandParameter();
+                if (cmd.CanExecute(param)) {
+                    Log(L"[ProfileEmoji] Executing Command on native button %zu", index);
+                    cmd.Execute(param);
+                }
+            }
+        } catch (...) {}
+    }
+}
+
+static void UpdateProfileEmoji();
+static thread_local double s_emojiSpaceWidth = 190.0;
+
+// Shared space-switch action for emoji bar buttons (Click + PointerPressed
+// + bar-level fallback all funnel here; debounced so bubbling double-fires
+// switch only once).
+static void SwitchEmojiSpace(size_t i) {
+    static thread_local ULONGLONG s_lastSwitch = 0;
+    ULONGLONG now = GetTickCount64();
+    if (now - s_lastSwitch < 400) return;
+    s_lastSwitch = now;
+    Log(L"[ProfileEmoji] emoji button activated i=%zu", i);
+    for (auto& w : t_spaceEmojiBars) {
+        if (auto bar = w.get()) {
+            for (size_t k = 0; k < bar.Children().Size(); k++) {
+                if (auto b = bar.Children().GetAt(static_cast<uint32_t>(k)).try_as<muxc::Button>()) {
+                    b.Opacity((k == i) ? 1.0 : 0.45);
+                }
+            }
+        }
+    }
+    InvokeNativeSpaceButton(i);
+    for (auto sh : FindNodes(L"SpacePagesPanel")) {
+        if (auto spp = Obj<muxc::StackPanel>(sh)) {
+            if (auto rt = spp.RenderTransform()) {
+                if (auto tt = rt.try_as<muxm::TranslateTransform>()) {
+                    tt.X(-static_cast<double>(i) * s_emojiSpaceWidth);
+                } else if (auto ct = rt.try_as<muxm::CompositeTransform>()) {
+                    ct.TranslateX(-static_cast<double>(i) * s_emojiSpaceWidth);
+                }
+            }
+            break;
+        }
+    }
+    UpdateProfileEmoji();
 }
 
 static void UpdateProfileEmoji() {
@@ -4734,18 +5648,22 @@ static void UpdateProfileEmoji() {
         return;
     }
 
-    // Feature is ON: hide native dots so they don't overlap with custom emojis/dots
+    // Feature is ON: hide native dots visually (opacity only). Hit-testing
+    // stays ON and the emoji bar below is pass-through, so clicks land on
+    // Dia's own native space buttons — proven hit path. (Our overlay
+    // buttons lost edge presses to neighboring hit zones; the two middle
+    // buttons happened to sit in clear space.)
     for (auto sh : FindNodes(L"SpaceIndicatorsViewport")) {
-        if (auto siv = Obj<mux::FrameworkElement>(sh)) { siv.Opacity(0.0); siv.IsHitTestVisible(false); }
+        if (auto siv = Obj<mux::FrameworkElement>(sh)) { siv.Opacity(0.0); siv.IsHitTestVisible(true); }
     }
     for (auto sh : FindNodes(L"SpaceIndicatorsPanel")) {
-        if (auto sip = Obj<mux::FrameworkElement>(sh)) { sip.Opacity(0.0); sip.IsHitTestVisible(false); }
+        if (auto sip = Obj<mux::FrameworkElement>(sh)) { sip.Opacity(0.0); sip.IsHitTestVisible(true); }
     }
     for (auto sh : FindNodes(L"SpaceSwitcherButton")) {
-        if (auto ssb = Obj<mux::FrameworkElement>(sh)) { ssb.Opacity(0.0); ssb.IsHitTestVisible(false); }
+        if (auto ssb = Obj<mux::FrameworkElement>(sh)) { ssb.Opacity(0.0); ssb.IsHitTestVisible(true); }
     }
     for (auto sh : FindNodes(L"SpaceSwitcherHost")) {
-        if (auto ssh = Obj<mux::FrameworkElement>(sh)) { ssh.Opacity(0.0); ssh.IsHitTestVisible(false); }
+        if (auto ssh = Obj<mux::FrameworkElement>(sh)) { ssh.Opacity(0.0); ssh.IsHitTestVisible(true); }
     }
 
     double spaceWidth = 190.0;
@@ -4755,6 +5673,7 @@ static void UpdateProfileEmoji() {
             break;
         }
     }
+    s_emojiSpaceWidth = spaceWidth;
 
     auto profileNames = GetProfileNames();
     size_t numSpaces = profileNames.size();
@@ -4855,10 +5774,53 @@ static void UpdateProfileEmoji() {
             emojiBar.VerticalAlignment(mux::VerticalAlignment::Center);
             emojiBar.MinHeight(38);
             emojiBar.Spacing(10); // space out accordingly so it's not cluttered
+            // Edge buttons were unclickable: raise the bar above siblings
+            // in the paging grid and inset it from the sidebar edges
+            // (resize/drag hit zones at both ends).
+            emojiBar.Margin(mux::Thickness{8, 0, 8, 0});
+            muxc::Canvas::SetZIndex(emojiBar, 999);
             muxc::Grid::SetRow(emojiBar, switcherRow);
             paging.Children().Append(emojiBar);
             t_spaceEmojiBars.push_back(winrt::make_weak(emojiBar));
+            // Bar-level press fallback: resolves the pressed button by
+            // ancestry, catching presses the edge buttons themselves miss.
+            emojiBar.PointerPressed(
+                [barWeak = winrt::make_weak(emojiBar)](auto&&, auto&& args) {
+                    try {
+                        auto bar = barWeak.get();
+                        if (!bar) return;
+                        auto cur = args.OriginalSource().try_as<mux::DependencyObject>();
+                        for (; cur;) {
+                            auto parent = muxm::VisualTreeHelper::GetParent(cur);
+                            if (!parent) break;
+                            if (parent == bar) {
+                                uint32_t idx = 0;
+                                if (auto ui = cur.try_as<mux::UIElement>();
+                                    ui && bar.Children().IndexOf(ui, idx)) {
+                                    Log(L"[ProfileEmoji] bar-level press idx=%u", idx);
+                                    SwitchEmojiSpace(idx);
+                                }
+                                break;
+                            }
+                            cur = parent;
+                        }
+                    } catch (...) {}
+                });
+        } else {
+            // Keep the bar frontmost if Dia added overlays above it.
+            try {
+                uint32_t idx = 0;
+                if (paging.Children().IndexOf(emojiBar, idx) &&
+                    idx != paging.Children().Size() - 1) {
+                    paging.Children().RemoveAt(idx);
+                    paging.Children().Append(emojiBar);
+                }
+                muxc::Canvas::SetZIndex(emojiBar, 999);
+            } catch (...) {}
         }
+
+        // Visual only: clicks pass through to Dia's native space buttons.
+        emojiBar.IsHitTestVisible(false);
 
         while (emojiBar.Children().Size() > numSpaces) {
             emojiBar.Children().RemoveAt(emojiBar.Children().Size() - 1);
@@ -4882,38 +5844,10 @@ static void UpdateProfileEmoji() {
                 btn.BorderThickness(mux::Thickness{0, 0, 0, 0});
                 btn.CornerRadius(mux::CornerRadius{6, 6, 6, 6});
 
-                btn.Click([i, spaceWidth](auto&&, auto&&) {
-                    // 1. Optimistic UI update
-                    for (auto& w : t_spaceEmojiBars) {
-                        if (auto bar = w.get()) {
-                            for (size_t k = 0; k < bar.Children().Size(); k++) {
-                                if (auto b = bar.Children().GetAt(static_cast<uint32_t>(k)).try_as<muxc::Button>()) {
-                                    b.Opacity((k == i) ? 1.0 : 0.45);
-                                }
-                            }
-                        }
-                    }
-
-                    // 2. Invoke the native space button in Dia
-                    InvokeNativeSpaceButton(i);
-
-                    // 3. Slide SpacePagesPanel if needed
-                    for (auto sh : FindNodes(L"SpacePagesPanel")) {
-                        if (auto spp = Obj<muxc::StackPanel>(sh)) {
-                            if (auto rt = spp.RenderTransform()) {
-                                if (auto tt = rt.try_as<muxm::TranslateTransform>()) {
-                                    tt.X(-static_cast<double>(i) * spaceWidth);
-                                } else if (auto ct = rt.try_as<muxm::CompositeTransform>()) {
-                                    ct.TranslateX(-static_cast<double>(i) * spaceWidth);
-                                }
-                            }
-                            break;
-                        }
-                    }
-
-                    // 4. Trigger update
-                    UpdateProfileEmoji();
-                });
+                btn.Click([i](auto&&, auto&&) { SwitchEmojiSpace(i); });
+                // PointerPressed too: edge buttons sometimes lose the Click
+                // (release lands outside after panel slide), press is reliable.
+                btn.PointerPressed([i](auto&&, auto&&) { SwitchEmojiSpace(i); });
 
                 emojiBar.Children().Append(btn);
             }
@@ -4936,11 +5870,23 @@ static void UpdateProfileEmoji() {
                 dot.Width(dotSize);
                 dot.Height(dotSize);
                 dot.CornerRadius(mux::CornerRadius{dotSize / 2, dotSize / 2, dotSize / 2, dotSize / 2});
+            } else if (em.rfind(L"icon:", 0) == 0 && em.size() > 5) {
+                auto fi = btn.Content().try_as<muxc::FontIcon>();
+                if (!fi) {
+                    fi = muxc::FontIcon();
+                    fi.FontFamily(muxm::FontFamily(L"Segoe Fluent Icons, Segoe MDL2 Assets"));
+                    fi.FontSize(15);
+                    fi.HorizontalAlignment(mux::HorizontalAlignment::Center);
+                    fi.VerticalAlignment(mux::VerticalAlignment::Center);
+                    btn.Content(fi);
+                }
+                std::wstring glyphStr(1, em[5]);
+                if (fi.Glyph() != glyphStr) fi.Glyph(glyphStr);
             } else {
                 auto tb = btn.Content().try_as<muxc::TextBlock>();
                 if (!tb) {
                     tb = muxc::TextBlock();
-                    tb.FontFamily(muxm::FontFamily(L"Segoe UI Emoji"));
+                    tb.FontFamily(muxm::FontFamily(kNotoEmojiChain));
                     tb.FontSize(15);
                     tb.HorizontalAlignment(mux::HorizontalAlignment::Center);
                     tb.VerticalAlignment(mux::VerticalAlignment::Center);
@@ -4954,60 +5900,345 @@ static void UpdateProfileEmoji() {
     }
 }
 
+// ---- advancedcolors.h engine callbacks -------------------------------------
+
+static std::wstring ProfileNameFromSwitcherInSubtree(const mux::DependencyObject& scopeRoot,
+                                                  const std::vector<std::wstring>& names) {
+    if (!scopeRoot) return L"";
+    static thread_local std::vector<winrt::weak_ref<muxc::TextBlock>> t_hookedLabels;
+
+    std::vector<mux::DependencyObject> stack{scopeRoot};
+    int guard = 0;
+    while (!stack.empty() && guard++ < 600) {
+        auto cur = stack.back();
+        stack.pop_back();
+        if (auto fe = cur.try_as<mux::FrameworkElement>()) {
+            std::wstring nm;
+            try { nm = fe.Name().c_str(); } catch (...) {}
+            if (nm == L"SpaceSwitcherButton" &&
+                fe.Visibility() == mux::Visibility::Visible && fe.ActualWidth() > 10.0) {
+                std::vector<mux::DependencyObject> bstack{cur};
+                int bguard = 0;
+                while (!bstack.empty() && bguard++ < 80) {
+                    auto bc = bstack.back();
+                    bstack.pop_back();
+                    if (auto tb = bc.try_as<muxc::TextBlock>()) {
+                        std::wstring txt;
+                        try { txt = tb.Text().c_str(); } catch (...) {}
+                        if (!txt.empty() && txt[0] < 0xE000) {
+                            // Hook property change once so switching profile updates theme within 1ms
+                            bool hooked = false;
+                            for (const auto& w : t_hookedLabels) {
+                                if (w.get() == tb) { hooked = true; break; }
+                            }
+                            if (!hooked) {
+                                t_hookedLabels.erase(
+                                    std::remove_if(t_hookedLabels.begin(), t_hookedLabels.end(),
+                                                   [](const auto& w) { return !w.get(); }),
+                                    t_hookedLabels.end());
+                                t_hookedLabels.push_back(winrt::make_weak(tb));
+                                try {
+                                    tb.RegisterPropertyChangedCallback(muxc::TextBlock::TextProperty(),
+                                        [](auto&&, auto&&) {
+                                            if (!g_fastApplyQueued.exchange(true)) {
+                                                if (HWND ping = g_pingWnd.load()) {
+                                                    PostMessageW(ping, WM_DT_FAST_APPLY, 0, 0);
+                                                }
+                                            }
+                                        });
+                                } catch (...) {}
+                            }
+                            for (const auto& n : names) {
+                                if (_wcsicmp(n.c_str(), txt.c_str()) == 0) return n;
+                            }
+                            return txt;
+                        }
+                    }
+                    try {
+                        int bn = muxm::VisualTreeHelper::GetChildrenCount(bc);
+                        for (int bi = bn - 1; bi >= 0 && bstack.size() < 80; --bi) {
+                            bstack.push_back(muxm::VisualTreeHelper::GetChild(bc, bi));
+                        }
+                    } catch (...) {}
+                }
+            }
+            if (nm == L"ContentGroup" || nm == L"DynamicPopoverRoot") continue;
+        }
+        try {
+            int n = muxm::VisualTreeHelper::GetChildrenCount(cur);
+            for (int i = n - 1; i >= 0 && stack.size() < 600; --i) {
+                stack.push_back(muxm::VisualTreeHelper::GetChild(cur, i));
+            }
+        } catch (...) {}
+    }
+    return L"";
+}
+
+std::wstring Engine_ProfileNameForRoot(const mux::UIElement& rootEl) {
+    auto names = GetProfileNames();
+    if (names.empty()) return L"Default";
+
+    if (rootEl) {
+        std::wstring fromBtn = ProfileNameFromSwitcherInSubtree(rootEl, names);
+        if (!fromBtn.empty()) return fromBtn;
+
+        // Sidebar layout inside this rootEl
+        double spaceWidth = 190.0;
+        std::vector<mux::DependencyObject> stack{rootEl};
+        muxc::StackPanel sppFound{nullptr};
+        mux::FrameworkElement switcherHost{nullptr};
+        int guard = 0;
+        while (!stack.empty() && guard++ < 600) {
+            auto cur = stack.back();
+            stack.pop_back();
+            if (auto fe = cur.try_as<mux::FrameworkElement>()) {
+                std::wstring nm;
+                try { nm = fe.Name().c_str(); } catch (...) {}
+                if (nm == L"ResizingSidebarHost" && fe.ActualWidth() > 50.0) {
+                    spaceWidth = fe.ActualWidth();
+                } else if (nm == L"SpacePagesPanel" && !sppFound) {
+                    sppFound = cur.try_as<muxc::StackPanel>();
+                } else if (nm == L"SpaceSwitcherHost" && !switcherHost) {
+                    switcherHost = fe;
+                }
+                if (nm == L"ContentGroup" || nm == L"DynamicPopoverRoot") continue;
+            }
+            try {
+                int n = muxm::VisualTreeHelper::GetChildrenCount(cur);
+                for (int i = n - 1; i >= 0 && stack.size() < 600; --i) {
+                    stack.push_back(muxm::VisualTreeHelper::GetChild(cur, i));
+                }
+            } catch (...) {}
+        }
+
+        int activeIdx = -1;
+        if (sppFound) {
+            try {
+                if (auto rt = sppFound.RenderTransform()) {
+                    if (auto tt = rt.try_as<muxm::TranslateTransform>()) {
+                        activeIdx = static_cast<int>(std::lround(-tt.X() / spaceWidth));
+                    } else if (auto ct = rt.try_as<muxm::CompositeTransform>()) {
+                        activeIdx = static_cast<int>(std::lround(-ct.TranslateX() / spaceWidth));
+                    }
+                }
+            } catch (...) {}
+        }
+        if (activeIdx < 0 && switcherHost) {
+            std::vector<muxc::Button> btns;
+            std::function<void(const mux::DependencyObject&)> collect = [&](const mux::DependencyObject& d) {
+                if (!d) return;
+                if (auto b = d.try_as<muxc::Button>()) { btns.push_back(b); return; }
+                int nc = muxm::VisualTreeHelper::GetChildrenCount(d);
+                for (int i = 0; i < nc; ++i) collect(muxm::VisualTreeHelper::GetChild(d, i));
+            };
+            collect(switcherHost);
+            for (size_t b = 0; b < btns.size(); ++b) {
+                bool dotActive = false;
+                std::function<void(const mux::DependencyObject&)> checkDot = [&](const mux::DependencyObject& d) {
+                    if (!d || dotActive) return;
+                    if (auto tb = d.try_as<muxc::TextBlock>()) {
+                        if (tb.ActualWidth() > 5.0 || tb.Width() > 5.0) { dotActive = true; return; }
+                    }
+                    if (auto fi = d.try_as<muxc::FontIcon>()) {
+                        if (fi.FontSize() > 5.0 || fi.ActualWidth() > 5.0) { dotActive = true; return; }
+                    }
+                    int nc = muxm::VisualTreeHelper::GetChildrenCount(d);
+                    for (int c = 0; c < nc; c++) checkDot(muxm::VisualTreeHelper::GetChild(d, c));
+                };
+                checkDot(btns[b]);
+                if (dotActive) { activeIdx = static_cast<int>(b); break; }
+            }
+        }
+        if (activeIdx >= 0) {
+            if (activeIdx >= static_cast<int>(names.size())) activeIdx = static_cast<int>(names.size()) - 1;
+            return names[static_cast<size_t>(activeIdx)];
+        }
+    }
+
+    return Engine_ActiveProfileName();
+}
+
+std::wstring Engine_ActiveProfileName() {
+    auto names = GetProfileNames();
+    if (names.empty()) return L"Default";
+    if (names.size() == 1) return names[0];
+
+    HWND fg = GetForegroundWindow();
+    mux::UIElement fallbackRoot{nullptr};
+    for (const wchar_t* seed : {L"SpaceSwitcherButton", L"SpacePagesPanel", L"ContentGroup"}) {
+        for (auto sh : FindNodes(seed)) {
+            if (auto fe = Obj<mux::FrameworkElement>(sh)) {
+                try {
+                    auto xr = fe.XamlRoot();
+                    auto content = xr ? xr.Content() : nullptr;
+                    if (!content) continue;
+                    if (!fallbackRoot) fallbackRoot = content;
+                    if (fg && xr.ContentIslandEnvironment() &&
+                        reinterpret_cast<HWND>(xr.ContentIslandEnvironment().AppWindowId().Value) == fg) {
+                        std::wstring fromBtn = ProfileNameFromSwitcherInSubtree(content, names);
+                        if (!fromBtn.empty()) return fromBtn;
+                    }
+                } catch (...) {}
+            }
+        }
+    }
+
+    for (auto sh : FindNodes(L"SpaceSwitcherButton")) {
+        if (auto fe = Obj<mux::FrameworkElement>(sh);
+            fe && fe.Visibility() == mux::Visibility::Visible && fe.ActualWidth() > 10.0) {
+            std::wstring fromBtn = ProfileNameFromSwitcherInSubtree(fe, names);
+            if (!fromBtn.empty()) return fromBtn;
+        }
+    }
+
+    double spaceWidth = 190.0;
+    for (auto sh : FindNodes(L"ResizingSidebarHost")) {
+        if (auto fe = Obj<mux::FrameworkElement>(sh); fe && fe.ActualWidth() > 50.0) {
+            spaceWidth = fe.ActualWidth();
+            break;
+        }
+    }
+    if (spaceWidth == 190.0) {
+        for (auto sh : FindNodes(L"TabStripContentHost")) {
+            if (auto fe = Obj<mux::FrameworkElement>(sh); fe && fe.ActualWidth() > 50.0) {
+                spaceWidth = fe.ActualWidth();
+                break;
+            }
+        }
+    }
+
+    int activeIdx = -1;
+    for (auto sh : FindNodes(L"SpacePagesPanel")) {
+        if (auto spp = Obj<muxc::StackPanel>(sh)) {
+            if (auto rt = spp.RenderTransform()) {
+                if (auto tt = rt.try_as<muxm::TranslateTransform>()) {
+                    activeIdx = static_cast<int>(std::lround(-tt.X() / spaceWidth));
+                } else if (auto ct = rt.try_as<muxm::CompositeTransform>()) {
+                    activeIdx = static_cast<int>(std::lround(-ct.TranslateX() / spaceWidth));
+                }
+            }
+            if (activeIdx >= 0) break;
+        }
+    }
+
+    if (activeIdx < 0) {
+        auto nativeBtns = GetNativeSpaceButtons();
+        for (size_t b = 0; b < nativeBtns.size(); b++) {
+            bool dotActive = false;
+            std::function<void(const mux::DependencyObject&)> checkDot = [&](const mux::DependencyObject& d) {
+                if (!d || dotActive) return;
+                if (auto tb = d.try_as<muxc::TextBlock>()) {
+                    if (tb.ActualWidth() > 5.0 || tb.Width() > 5.0) { dotActive = true; return; }
+                }
+                if (auto fi = d.try_as<muxc::FontIcon>()) {
+                    if (fi.FontSize() > 5.0 || fi.ActualWidth() > 5.0) { dotActive = true; return; }
+                }
+                int nc = muxm::VisualTreeHelper::GetChildrenCount(d);
+                for (int c = 0; c < nc; c++) checkDot(muxm::VisualTreeHelper::GetChild(d, c));
+            };
+            checkDot(nativeBtns[b]);
+            if (dotActive) { activeIdx = static_cast<int>(b); break; }
+        }
+    }
+
+    if (activeIdx < 0) activeIdx = 0;
+    if (activeIdx >= static_cast<int>(names.size())) activeIdx = static_cast<int>(names.size()) - 1;
+    return names[static_cast<size_t>(activeIdx)];
+}
+
+int Engine_GlobalThemeMode() {
+    return g_themeMode.load();
+}
+
+bool Engine_IsSidebarOpen() {
+    return IsSidebarOpen();
+}
+
+bool Engine_WindowMaterialActive() {
+    return !g_cfg.windowMaterial.empty() && g_cfg.windowMaterial != L"none" &&
+           g_cfg.windowMaterial != L"default";
+}
+
+bool Engine_TranslucentSidebarActive() {
+    return g_translucentSidebar.load();
+}
+
+bool Engine_ToolbarClearActive() {
+    return g_toolbarColor.load();
+}
+
+bool Engine_NewTabPaintingActive() {
+    return g_newTabPainting.load();
+}
+
+void Engine_OnAdvancedColorsChanged() {
+    ApplyDwmToProcessWindows();
+    ApplyAllOnThisThread();
+    SettingsUi::CheckActiveSettingsPage();
+}
+
+namespace SettingsUi {
+void OpenEmojiPickerAt(const mux::XamlRoot& xr, double x, double y, bool light,
+                       const std::wstring& profileName);
+}  // namespace SettingsUi
+
+void Engine_OpenProfileIconPicker(const mux::XamlRoot& xr, double x, double y, bool light,
+                                  const std::wstring& profileName) {
+    SettingsUi::OpenEmojiPickerAt(xr, x, y, light, profileName);
+}
+
+bool Engine_DiaCurrentTintColor(winrt::Windows::UI::Color& out) {
+    return DiaNativeTintColor(out);
+}
+
+void Engine_GenerateGrainTile(const std::wstring& material, int amount, uint8_t* outPremulBgra200) {
+    if (!outPremulBgra200) return;
+    Grain::GenerateTexture(material, outPremulBgra200, std::clamp(amount, 0, 100), g_cfg.sidebarGrainSoftness);
+    for (size_t i = 0; i < 40000; ++i) {
+        uint8_t a = outPremulBgra200[i * 4 + 3];
+        if (outPremulBgra200[i * 4 + 2] > 0) {
+            outPremulBgra200[i * 4 + 0] = a;
+            outPremulBgra200[i * 4 + 1] = a;
+            outPremulBgra200[i * 4 + 2] = a;
+        } else {
+            outPremulBgra200[i * 4 + 0] = 0;
+            outPremulBgra200[i * 4 + 1] = 0;
+            outPremulBgra200[i * 4 + 2] = 0;
+        }
+    }
+}
+
 // ---------------------------------------------------------------- Segoe UI Variable Font
 struct SavedFontInfo {
     muxm::FontFamily originalFamily{nullptr};
     bool hadLocal = false;
 };
-static thread_local std::map<InstanceHandle, SavedFontInfo> t_savedFonts;
+static thread_local std::unordered_map<InstanceHandle, SavedFontInfo> t_savedFonts;
+static thread_local std::unordered_set<InstanceHandle> t_fontCheckedHandles;
 
 static bool IsIconOrSymbol(const mux::DependencyObject& obj) {
+    auto isPuaText = [](const std::wstring& text) -> bool {
+        if (text.size() == 1) {
+            wchar_t ch = text[0];
+            return (ch >= 0xE000 && ch <= 0xF8FF);
+        }
+        return false;
+    };
     if (auto tb = obj.try_as<muxc::TextBlock>()) {
         try {
             auto ff = tb.FontFamily();
-            if (ff) {
-                std::wstring src = std::wstring(ff.Source());
-                if (src.find(L"Icon") != std::wstring::npos ||
-                    src.find(L"Emoji") != std::wstring::npos ||
-                    src.find(L"MDL2") != std::wstring::npos ||
-                    src.find(L"Symbol") != std::wstring::npos) {
-                    return true;
-                }
-            }
-            winrt::hstring text = tb.Text();
-            if (!text.empty()) {
-                if (text.size() == 1) {
-                    wchar_t ch = text[0];
-                    if ((ch >= 0xE000 && ch <= 0xF8FF) || ch >= 0xFF00) return true;
-                } else if (text.size() == 2) {
-                    wchar_t h = text[0], l = text[1];
-                    if (h >= 0xD800 && h <= 0xDBFF) {
-                        uint32_t cp = 0x10000 + (((h - 0xD800) << 10) | (l - 0xDC00));
-                        if (cp >= 0x1F000 && cp <= 0x1FAFF) return true;
-                    }
-                }
-            }
+            if (ff && Fonts::IsIconFont(std::wstring(ff.Source()))) return true;
+            if (isPuaText(std::wstring(tb.Text()))) return true;
         } catch (...) {}
         return false;
     }
     if (auto cp = obj.try_as<muxc::ContentPresenter>()) {
         try {
             auto ff = cp.FontFamily();
-            if (ff) {
-                std::wstring src = std::wstring(ff.Source());
-                if (src.find(L"Icon") != std::wstring::npos ||
-                    src.find(L"Emoji") != std::wstring::npos ||
-                    src.find(L"MDL2") != std::wstring::npos ||
-                    src.find(L"Symbol") != std::wstring::npos) {
-                    return true;
-                }
-            }
+            if (ff && Fonts::IsIconFont(std::wstring(ff.Source()))) return true;
             if (auto content = cp.Content()) {
                 if (auto str = content.try_as<winrt::hstring>()) {
-                    if (!str->empty()) {
-                        wchar_t ch = (*str)[0];
-                        if ((ch >= 0xE000 && ch <= 0xF8FF) || ch >= 0xFF00) return true;
-                    }
+                    if (isPuaText(std::wstring(*str))) return true;
                 }
             }
         } catch (...) {}
@@ -5016,30 +6247,14 @@ static bool IsIconOrSymbol(const mux::DependencyObject& obj) {
     if (auto rtb = obj.try_as<muxc::RichTextBlock>()) {
         try {
             auto ff = rtb.FontFamily();
-            if (ff) {
-                std::wstring src = std::wstring(ff.Source());
-                if (src.find(L"Icon") != std::wstring::npos ||
-                    src.find(L"Emoji") != std::wstring::npos ||
-                    src.find(L"MDL2") != std::wstring::npos ||
-                    src.find(L"Symbol") != std::wstring::npos) {
-                    return true;
-                }
-            }
+            if (ff && Fonts::IsIconFont(std::wstring(ff.Source()))) return true;
         } catch (...) {}
         return false;
     }
     if (auto ctrl = obj.try_as<muxc::Control>()) {
         try {
             auto ff = ctrl.FontFamily();
-            if (ff) {
-                std::wstring src = std::wstring(ff.Source());
-                if (src.find(L"Icon") != std::wstring::npos ||
-                    src.find(L"Emoji") != std::wstring::npos ||
-                    src.find(L"MDL2") != std::wstring::npos ||
-                    src.find(L"Symbol") != std::wstring::npos) {
-                    return true;
-                }
-            }
+            if (ff && Fonts::IsIconFont(std::wstring(ff.Source()))) return true;
         } catch (...) {}
         return false;
     }
@@ -5058,7 +6273,7 @@ static std::wstring GetDiaUserDataDir() {
     return std::wstring(local) + L"\\Packages\\" + pkgName + L"\\LocalCache\\Local\\Dia\\User Data";
 }
 
-static void SyncWebSegoeUiVariable(bool on) {
+static void SyncWebSegoeUiVariable(bool varOn, bool notoOn, bool notoMono) {
     std::wstring userData = GetDiaUserDataDir();
     if (userData.empty()) return;
 
@@ -5075,8 +6290,27 @@ static void SyncWebSegoeUiVariable(bool on) {
         FindClose(hFind);
     }
 
+    static const char* kOldMarkers[] = {
+        "\"Segoe UI Variable Display\", ",
+        "\"Segoe UI Variable\", ",
+        "\"Noto Color Emoji\", ",
+        "\"Noto Color Emoji Flags\", ",
+        "\"Noto Emoji\", ",
+    };
+
+    std::string prefix;
+    if (varOn) prefix += "\"Segoe UI Variable Display\", ";
+    if (notoOn) {
+        if (notoMono) {
+            prefix += "\"Noto Emoji\", ";
+        } else {
+            prefix += "\"Noto Color Emoji\", \"Noto Color Emoji Flags\", ";
+        }
+    }
+
     for (const auto& pDir : profileDirs) {
-        // 1. Update style-guide.css in HomeSurface\Shared so the New Tab page uses Segoe UI Variable
+        // Update style-guide.css in HomeSurface\Shared so the New Tab page uses
+        // Segoe UI Variable Display and/or Noto Color Emoji.
         std::wstring cssPath = pDir + L"\\HomeSurface\\Shared\\style-guide.css";
         HANDLE hFile = CreateFileW(cssPath.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (hFile != INVALID_HANDLE_VALUE) {
@@ -5085,32 +6319,40 @@ static void SyncWebSegoeUiVariable(bool on) {
                 std::string content(size, '\0');
                 DWORD read = 0;
                 if (ReadFile(hFile, content.data(), size, &read, nullptr) && read == size) {
-                    const std::string kMarker = "\"Segoe UI Variable\", ";
+                    const std::string original = content;
                     size_t pos = content.find("--home-font-body:");
-                    bool modified = false;
                     if (pos != std::string::npos) {
-                        if (on) {
-                            if (content.find(kMarker) == std::string::npos) {
-                                size_t insertPos = content.find_first_not_of(" \t", pos + 17);
-                                if (insertPos != std::string::npos) {
-                                    content.insert(insertPos, kMarker);
-                                    modified = true;
+                        size_t valStart = content.find_first_not_of(" \t", pos + 17);
+                        size_t valEnd = content.find(';', pos + 17);
+                        if (valStart != std::string::npos && valEnd != std::string::npos && valStart < valEnd) {
+                            std::string val = content.substr(valStart, valEnd - valStart);
+                            for (const char* marker : kOldMarkers) {
+                                size_t m = 0;
+                                const size_t mLen = strlen(marker);
+                                while ((m = val.find(marker)) != std::string::npos) {
+                                    val.erase(m, mLen);
                                 }
                             }
-                        } else {
-                            size_t markerPos = content.find(kMarker);
-                            if (markerPos != std::string::npos) {
-                                content.erase(markerPos, kMarker.length());
-                                modified = true;
+                            if (varOn) {
+                                // Also replace bare "Segoe UI" in the New Tab fallback list.
+                                size_t su = val.find("\"Segoe UI\"");
+                                if (su != std::string::npos) {
+                                    val.replace(su, 10, "\"Segoe UI Variable Display\"");
+                                }
                             }
+                            if (!prefix.empty()) {
+                                val.insert(0, prefix);
+                            }
+                            content.replace(valStart, valEnd - valStart, val);
                         }
                     }
-                    if (modified) {
+                    if (content != original) {
                         SetFilePointer(hFile, 0, nullptr, FILE_BEGIN);
                         DWORD written = 0;
                         WriteFile(hFile, content.data(), static_cast<DWORD>(content.size()), &written, nullptr);
                         SetEndOfFile(hFile);
-                        Log(L"segoeUiVariable: updated %s (on=%d)", cssPath.c_str(), on ? 1 : 0);
+                        Log(L"fonts: updated %s (var=%d noto=%d mono=%d)", cssPath.c_str(),
+                            varOn ? 1 : 0, notoOn ? 1 : 0, notoMono ? 1 : 0);
                     }
                 }
             }
@@ -5119,49 +6361,100 @@ static void SyncWebSegoeUiVariable(bool on) {
     }
 }
 
-static bool s_lastSegoeUiVarState = false;
-static bool s_segoeUiVarStateInit = false;
+static void SetThemeFontResourceKeys(const muxm::FontFamily& font) {
+    static const wchar_t* kKeys[] = {
+        L"ContentControlThemeFontFamily",
+        L"TextControlThemeFontFamily",
+        L"PivotHeaderItemThemeFontFamily",
+        L"NormalThemeFontFamily",
+        L"StandardFontFamily",
+        L"FontFamily",
+        L"ControlContentThemeFontFamily",
+        L"CaptionTextBlockFontFamily",
+        L"BodyTextBlockFontFamily",
+        L"SubtitleTextBlockFontFamily",
+        L"TitleTextBlockFontFamily",
+        L"SubheaderTextBlockFontFamily",
+        L"HeaderTextBlockFontFamily",
+        L"FlyoutThemeFontFamily",
+        L"TooltipThemeFontFamily",
+        L"MenuFlyoutItemThemeFontFamily",
+    };
+    try {
+        auto res = mux::Application::Current().Resources();
+        auto boxed = winrt::box_value(font);
+        for (const wchar_t* key : kKeys) {
+            res.Insert(winrt::box_value(key), boxed);
+        }
+        for (auto const& pair : res.ThemeDictionaries()) {
+            if (auto dict = pair.Value().try_as<mux::ResourceDictionary>()) {
+                for (const wchar_t* key : kKeys) {
+                    if (dict.HasKey(winrt::box_value(key))) {
+                        dict.Insert(winrt::box_value(key), boxed);
+                    }
+                }
+            }
+        }
+    } catch (...) {}
+}
+
+static void ApplyFontToInlines(const muxc::TextBlock& tb, bool varOn, bool notoOn, bool notoMono);
+static void ApplyFontToRichBlocks(const muxc::RichTextBlock& rtb, bool varOn, bool notoOn, bool notoMono);
+static bool TextHasEmoji(const std::wstring& text);
+static bool IsEmojiOnlyOrKeycap(const std::wstring& text);
+static std::wstring BoxedText(const Inspectable& value);
+static std::wstring RichTextText(const muxc::RichTextBlock& rtb);
 
 static void UpdateSegoeUiVariable() {
-    bool on = g_segoeUiVariable.load();
+    const bool varOn = g_segoeUiVariable.load();
+    const bool notoOn = g_notoEmoji.load();
+    const bool notoMono = (g_cfg.notoEmojiFont == L"notoMono");
+    const bool anyOn = varOn || notoOn;
     const DWORD thread = GetCurrentThreadId();
 
-    if (!s_segoeUiVarStateInit || on != s_lastSegoeUiVarState) {
-        s_segoeUiVarStateInit = true;
-        s_lastSegoeUiVarState = on;
-        Log(L"segoeUiVariable: state changed to %d on thread %lu", on ? 1 : 0, thread);
-        SyncWebSegoeUiVariable(on);
-    } else if (!on || !g_treeDirty.load()) {
+    static std::atomic<int> s_webSig{-1};
+    const int webSig = (varOn ? 1 : 0) | (notoOn ? 2 : 0) | (notoMono ? 4 : 0);
+    if (s_webSig.exchange(webSig) != webSig) {
+        SyncWebSegoeUiVariable(varOn, notoOn, notoMono);
+    }
+
+    static thread_local bool t_init = false;
+    static thread_local bool t_lastVar = false;
+    static thread_local bool t_lastNoto = false;
+    static thread_local bool t_lastMono = false;
+
+    const bool stateChanged = !t_init || varOn != t_lastVar || notoOn != t_lastNoto || notoMono != t_lastMono;
+    if (stateChanged) {
+        t_init = true;
+        t_lastVar = varOn;
+        t_lastNoto = notoOn;
+        t_lastMono = notoMono;
+        t_fontCheckedHandles.clear();
+        Log(L"fonts: UI state changed (var=%d noto=%d mono=%d) on thread %lu",
+            varOn ? 1 : 0, notoOn ? 1 : 0, notoMono ? 1 : 0, thread);
+    } else if (!anyOn || !g_treeDirty.load()) {
         return;
     }
 
-    static const wchar_t* kVarFontName = L"Segoe UI Variable";
-    muxm::FontFamily varFont(kVarFontName);
-    muxm::FontFamily defaultFont(L"Segoe UI");
+    const std::wstring globalChain = anyOn
+        ? Fonts::ComposeUiFontChain(L"", varOn, notoOn, notoMono, false)
+        : std::wstring(L"Segoe UI");
+    muxm::FontFamily globalFont(globalChain.c_str());
 
-    // 1. Application-level Theme Resources
-    try {
-        auto res = mux::Application::Current().Resources();
-        auto targetFont = on ? varFont : defaultFont;
-        res.Insert(winrt::box_value(L"ContentControlThemeFontFamily"), winrt::box_value(targetFont));
-        res.Insert(winrt::box_value(L"TextControlThemeFontFamily"), winrt::box_value(targetFont));
-        res.Insert(winrt::box_value(L"PivotHeaderItemThemeFontFamily"), winrt::box_value(targetFont));
-        res.Insert(winrt::box_value(L"NormalThemeFontFamily"), winrt::box_value(targetFont));
-        res.Insert(winrt::box_value(L"StandardFontFamily"), winrt::box_value(targetFont));
-        res.Insert(winrt::box_value(L"FontFamily"), winrt::box_value(targetFont));
-        res.Insert(winrt::box_value(L"ControlContentThemeFontFamily"), winrt::box_value(targetFont));
-    } catch (...) {}
+    // 1. Application-level Theme Resources (including ThemeDictionaries) —
+    //    only rewrite when the font state actually changes (O(1) steady-state).
+    if (stateChanged) {
+        SetThemeFontResourceKeys(globalFont);
 
-    // 2. Window Roots (propagate inheritable FontFamily down the tree)
-    {
+        // 2. Window Roots (propagate inheritable FontFamily down the visual tree)
         std::lock_guard<std::recursive_mutex> lock(g_mx);
         for (auto rootHandle : g_roots) {
             Inspectable obj{nullptr};
             if (!GetObject(rootHandle, obj)) continue;
             if (auto fe = obj.try_as<mux::FrameworkElement>()) {
                 try {
-                    if (on) {
-                        fe.SetValue(muxc::TextBlock::FontFamilyProperty(), winrt::box_value(varFont));
+                    if (anyOn) {
+                        fe.SetValue(muxc::TextBlock::FontFamilyProperty(), winrt::box_value(globalFont));
                     } else {
                         fe.ClearValue(muxc::TextBlock::FontFamilyProperty());
                     }
@@ -5169,8 +6462,8 @@ static void UpdateSegoeUiVariable() {
             }
             if (auto ctrl = obj.try_as<muxc::Control>()) {
                 try {
-                    if (on) {
-                        ctrl.FontFamily(varFont);
+                    if (anyOn) {
+                        ctrl.FontFamily(globalFont);
                     } else {
                         ctrl.ClearValue(muxc::Control::FontFamilyProperty());
                     }
@@ -5179,9 +6472,9 @@ static void UpdateSegoeUiVariable() {
         }
     }
 
-    // 3. Elements currently in the visual tree (TextBlock, ContentPresenter, RichTextBlock, Control)
-    if (on) {
-        if (t_savedFonts.size() > 4000) {
+    // 3. Elements currently in the visual tree
+    if (anyOn) {
+        if (t_savedFonts.size() > 6000) {
             std::lock_guard<std::recursive_mutex> lock(g_mx);
             for (auto it = t_savedFonts.begin(); it != t_savedFonts.end(); ) {
                 if (g_nodes.find(it->first) == g_nodes.end()) {
@@ -5192,80 +6485,82 @@ static void UpdateSegoeUiVariable() {
             }
         }
 
+        if (t_fontCheckedHandles.size() > 6000) {
+            std::lock_guard<std::recursive_mutex> lock(g_mx);
+            for (auto it = t_fontCheckedHandles.begin(); it != t_fontCheckedHandles.end(); ) {
+                if (g_nodes.find(*it) == g_nodes.end()) it = t_fontCheckedHandles.erase(it);
+                else ++it;
+            }
+        }
+
+        // O(delta): only inspect handles not yet processed for the current font state.
         std::vector<InstanceHandle> handles;
         {
             std::lock_guard<std::recursive_mutex> lock(g_mx);
             for (const auto& [handle, node] : g_nodes) {
-                if (node.thread == thread) handles.push_back(handle);
+                if (node.thread == thread && t_fontCheckedHandles.find(handle) == t_fontCheckedHandles.end()) {
+                    handles.push_back(handle);
+                }
             }
         }
+        if (handles.empty() && !stateChanged) return;
+
+        auto applyElement = [&](InstanceHandle handle, auto elem, mux::DependencyProperty prop,
+                                const std::wstring& text) -> bool {
+            try {
+                auto curFf = elem.FontFamily();
+                const std::wstring curSrc = curFf ? std::wstring(curFf.Source()) : L"";
+                const bool emojiFirst = notoOn && !text.empty() && TextHasEmoji(text) && IsEmojiOnlyOrKeycap(text);
+                // O(1) fast path: already matches the composed global chain (no string split).
+                if (!emojiFirst && curSrc == globalChain) return false;
+                const std::wstring wanted = Fonts::ComposeUiFontChain(curSrc, varOn, notoOn, notoMono, emojiFirst);
+                if (wanted.empty() || curSrc == wanted) return false;
+                if (t_savedFonts.find(handle) == t_savedFonts.end()) {
+                    auto localVal = elem.ReadLocalValue(prop);
+                    bool hadLocal = (localVal != mux::DependencyProperty::UnsetValue());
+                    t_savedFonts[handle] = { hadLocal ? curFf : nullptr, hadLocal };
+                }
+                elem.FontFamily(muxm::FontFamily(wanted.c_str()));
+                return true;
+            } catch (...) {
+                return false;
+            }
+        };
 
         size_t countTb = 0, countCp = 0, countRtb = 0, countCtrl = 0, countSkipped = 0;
         for (auto handle : handles) {
+            t_fontCheckedHandles.insert(handle);
             Inspectable obj{nullptr};
             if (!GetObject(handle, obj)) continue;
 
             if (auto tb = obj.try_as<muxc::TextBlock>()) {
                 if (IsIconOrSymbol(tb)) { countSkipped++; continue; }
-                try {
-                    auto curFf = tb.FontFamily();
-                    if (!curFf || curFf.Source() != kVarFontName) {
-                        if (t_savedFonts.find(handle) == t_savedFonts.end()) {
-                            auto localVal = tb.ReadLocalValue(muxc::TextBlock::FontFamilyProperty());
-                            bool hadLocal = (localVal != mux::DependencyProperty::UnsetValue());
-                            t_savedFonts[handle] = { hadLocal ? curFf : nullptr, hadLocal };
-                        }
-                        tb.FontFamily(varFont);
-                        countTb++;
-                    }
-                } catch (...) {}
+                std::wstring txt;
+                try { txt = std::wstring(tb.Text()); } catch (...) {}
+                if (applyElement(handle, tb, muxc::TextBlock::FontFamilyProperty(), txt)) countTb++;
+                ApplyFontToInlines(tb, varOn, notoOn, notoMono);
             } else if (auto cp = obj.try_as<muxc::ContentPresenter>()) {
                 if (IsIconOrSymbol(cp)) { countSkipped++; continue; }
-                try {
-                    auto curFf = cp.FontFamily();
-                    if (!curFf || curFf.Source() != kVarFontName) {
-                        if (t_savedFonts.find(handle) == t_savedFonts.end()) {
-                            auto localVal = cp.ReadLocalValue(muxc::ContentPresenter::FontFamilyProperty());
-                            bool hadLocal = (localVal != mux::DependencyProperty::UnsetValue());
-                            t_savedFonts[handle] = { hadLocal ? curFf : nullptr, hadLocal };
-                        }
-                        cp.FontFamily(varFont);
-                        countCp++;
-                    }
-                } catch (...) {}
+                std::wstring txt;
+                try { txt = BoxedText(cp.Content()); } catch (...) {}
+                if (applyElement(handle, cp, muxc::ContentPresenter::FontFamilyProperty(), txt)) countCp++;
             } else if (auto rtb = obj.try_as<muxc::RichTextBlock>()) {
                 if (IsIconOrSymbol(rtb)) { countSkipped++; continue; }
-                try {
-                    auto curFf = rtb.FontFamily();
-                    if (!curFf || curFf.Source() != kVarFontName) {
-                        if (t_savedFonts.find(handle) == t_savedFonts.end()) {
-                            auto localVal = rtb.ReadLocalValue(muxc::RichTextBlock::FontFamilyProperty());
-                            bool hadLocal = (localVal != mux::DependencyProperty::UnsetValue());
-                            t_savedFonts[handle] = { hadLocal ? curFf : nullptr, hadLocal };
-                        }
-                        rtb.FontFamily(varFont);
-                        countRtb++;
-                    }
-                } catch (...) {}
+                std::wstring txt = RichTextText(rtb);
+                if (applyElement(handle, rtb, muxc::RichTextBlock::FontFamilyProperty(), txt)) countRtb++;
+                ApplyFontToRichBlocks(rtb, varOn, notoOn, notoMono);
             } else if (auto ctrl = obj.try_as<muxc::Control>()) {
                 if (IsIconOrSymbol(ctrl)) { countSkipped++; continue; }
-                try {
-                    auto curFf = ctrl.FontFamily();
-                    if (!curFf || curFf.Source() != kVarFontName) {
-                        if (t_savedFonts.find(handle) == t_savedFonts.end()) {
-                            auto localVal = ctrl.ReadLocalValue(muxc::Control::FontFamilyProperty());
-                            bool hadLocal = (localVal != mux::DependencyProperty::UnsetValue());
-                            t_savedFonts[handle] = { hadLocal ? curFf : nullptr, hadLocal };
-                        }
-                        ctrl.FontFamily(varFont);
-                        countCtrl++;
-                    }
-                } catch (...) {}
+                std::wstring txt;
+                if (auto cc = obj.try_as<muxc::ContentControl>()) {
+                    try { txt = BoxedText(cc.Content()); } catch (...) {}
+                }
+                if (applyElement(handle, ctrl, muxc::Control::FontFamilyProperty(), txt)) countCtrl++;
             }
         }
         if (countTb > 0 || countCp > 0 || countRtb > 0 || countCtrl > 0) {
-            Log(L"segoeUiVariable: applied var font to %zu tb, %zu cp, %zu rtb, %zu ctrl (skipped %zu symbols)",
-                countTb, countCp, countRtb, countCtrl, countSkipped);
+            Log(L"fonts: applied '%s' to %zu tb, %zu cp, %zu rtb, %zu ctrl (skipped %zu icons)",
+                globalChain.c_str(), countTb, countCp, countRtb, countCtrl, countSkipped);
         }
     } else {
         if (!t_savedFonts.empty()) {
@@ -5276,37 +6571,25 @@ static void UpdateSegoeUiVariable() {
 
                 try {
                     if (auto tb = obj.try_as<muxc::TextBlock>()) {
-                        if (saved.hadLocal && saved.originalFamily) {
-                            tb.FontFamily(saved.originalFamily);
-                        } else {
-                            tb.ClearValue(muxc::TextBlock::FontFamilyProperty());
-                        }
+                        if (saved.hadLocal && saved.originalFamily) tb.FontFamily(saved.originalFamily);
+                        else tb.ClearValue(muxc::TextBlock::FontFamilyProperty());
                         restored++;
                     } else if (auto cp = obj.try_as<muxc::ContentPresenter>()) {
-                        if (saved.hadLocal && saved.originalFamily) {
-                            cp.FontFamily(saved.originalFamily);
-                        } else {
-                            cp.ClearValue(muxc::ContentPresenter::FontFamilyProperty());
-                        }
+                        if (saved.hadLocal && saved.originalFamily) cp.FontFamily(saved.originalFamily);
+                        else cp.ClearValue(muxc::ContentPresenter::FontFamilyProperty());
                         restored++;
                     } else if (auto rtb = obj.try_as<muxc::RichTextBlock>()) {
-                        if (saved.hadLocal && saved.originalFamily) {
-                            rtb.FontFamily(saved.originalFamily);
-                        } else {
-                            rtb.ClearValue(muxc::RichTextBlock::FontFamilyProperty());
-                        }
+                        if (saved.hadLocal && saved.originalFamily) rtb.FontFamily(saved.originalFamily);
+                        else rtb.ClearValue(muxc::RichTextBlock::FontFamilyProperty());
                         restored++;
                     } else if (auto ctrl = obj.try_as<muxc::Control>()) {
-                        if (saved.hadLocal && saved.originalFamily) {
-                            ctrl.FontFamily(saved.originalFamily);
-                        } else {
-                            ctrl.ClearValue(muxc::Control::FontFamilyProperty());
-                        }
+                        if (saved.hadLocal && saved.originalFamily) ctrl.FontFamily(saved.originalFamily);
+                        else ctrl.ClearValue(muxc::Control::FontFamilyProperty());
                         restored++;
                     }
                 } catch (...) {}
             }
-            Log(L"segoeUiVariable: restored %zu elements", restored);
+            Log(L"fonts: restored %zu elements", restored);
             t_savedFonts.clear();
         }
     }
@@ -5425,123 +6708,113 @@ static bool FontFamilyInstalled(const std::wstring& family) {
     return count > 0;
 }
 
-// Puts family in front of base, dropping any Noto family an earlier tick (or the
-// other Noto family, after a switch) already stacked there.
+// Puts family in front of base, dropping any Noto families an earlier tick
+// (or the other Noto family, after a switch) already stacked there. Flags
+// must be tried before Color Emoji, whose name prefixes it.
 static std::wstring EmojiChain(const std::wstring& family, std::wstring base) {
-    static const wchar_t* kEmojiFamilies[] = {L"Noto Color Emoji", L"Noto Emoji"};
-    for (auto name : kEmojiFamilies) {
-        const std::wstring prefix = std::wstring(name) + L", ";
-        if (base.compare(0, prefix.size(), prefix) == 0) {
-            base.erase(0, prefix.size());
-            break;
+    static const wchar_t* kEmojiFamilies[] = {L"Noto Color Emoji Flags", L"Noto Color Emoji",
+                                              L"Noto Emoji"};
+    bool stripped = true;
+    while (stripped) {
+        stripped = false;
+        for (auto name : kEmojiFamilies) {
+            const std::wstring prefix = std::wstring(name) + L", ";
+            if (base.compare(0, prefix.size(), prefix) == 0) {
+                base.erase(0, prefix.size());
+                stripped = true;
+                break;
+            }
         }
     }
     if (base.empty()) return family;
     return family + L", " + base;
 }
 
-static void UpdateNotoEmoji() {
-    const bool on = g_notoEmoji.load();
-    const DWORD thread = GetCurrentThreadId();
-    const std::wstring family =
-        g_cfg.notoEmojiFont == L"notoMono" ? L"Noto Emoji" : L"Noto Color Emoji";
-
-    static thread_local bool s_lastOn = false;
-    static thread_local std::wstring s_lastFamily;
-
-    if (!on) {
-        s_lastOn = false;
-        s_lastFamily = family;
-        if (t_savedEmojiFamilies.empty()) return;
-
-        size_t restored = 0;
-        for (const auto& [handle, saved] : t_savedEmojiFamilies) {
-            Inspectable obj{nullptr};
-            if (!GetObject(handle, obj)) continue;
-            try {
-                if (auto tb = obj.try_as<muxc::TextBlock>()) {
-                    if (saved.hadLocal && saved.originalFamily) tb.FontFamily(saved.originalFamily);
-                    else tb.ClearValue(muxc::TextBlock::FontFamilyProperty());
-                    restored++;
-                } else if (auto cp = obj.try_as<muxc::ContentPresenter>()) {
-                    if (saved.hadLocal && saved.originalFamily) cp.FontFamily(saved.originalFamily);
-                    else cp.ClearValue(muxc::ContentPresenter::FontFamilyProperty());
-                    restored++;
-                } else if (auto rtb = obj.try_as<muxc::RichTextBlock>()) {
-                    if (saved.hadLocal && saved.originalFamily) rtb.FontFamily(saved.originalFamily);
-                    else rtb.ClearValue(muxc::RichTextBlock::FontFamilyProperty());
-                    restored++;
-                } else if (auto ctrl = obj.try_as<muxc::Control>()) {
-                    if (saved.hadLocal && saved.originalFamily) ctrl.FontFamily(saved.originalFamily);
-                    else ctrl.ClearValue(muxc::Control::FontFamilyProperty());
-                    restored++;
-                }
-            } catch (...) {}
-        }
-        if (restored > 0) Log(L"notoEmoji: restored %zu elements", restored);
-        t_savedEmojiFamilies.clear();
-        return;
-    }
-
-    const bool first = !s_lastOn || s_lastFamily != family;
-    s_lastOn = true;
-    s_lastFamily = family;
-
-    if (first) {
-        Log(L"notoEmoji: using %s (installed: %d)", family.c_str(),
-            FontFamilyInstalled(family) ? 1 : 0);
-    }
-
-    if (t_savedEmojiFamilies.size() > 2000) {
-        std::lock_guard<std::recursive_mutex> lock(g_mx);
-        for (auto it = t_savedEmojiFamilies.begin(); it != t_savedEmojiFamilies.end();) {
-            if (g_nodes.find(it->first) == g_nodes.end()) it = t_savedEmojiFamilies.erase(it);
-            else ++it;
-        }
-    }
-
-    std::vector<InstanceHandle> handles;
-    {
-        std::lock_guard<std::recursive_mutex> lock(g_mx);
-        for (const auto& [handle, node] : g_nodes) {
-            if (node.thread == thread) handles.push_back(handle);
-        }
-    }
-
-    size_t touched = 0;
-    for (auto handle : handles) {
-        Inspectable obj{nullptr};
-        if (!GetObject(handle, obj)) continue;
-
-        auto apply = [&](auto element, mux::DependencyProperty prop, const std::wstring& text) {
-            if (text.empty() || !TextHasEmoji(text)) return;
-            auto ff = element.FontFamily();
-            if (UsesIconFont(ff)) return;
-            const std::wstring src = ff ? std::wstring(ff.Source()) : L"";
-            const std::wstring wanted = EmojiChain(family, src);
-            if (src == wanted) return;  // this tick's family is already stacked
-            if (t_savedEmojiFamilies.find(handle) == t_savedEmojiFamilies.end()) {
-                const bool hadLocal =
-                    element.ReadLocalValue(prop) != mux::DependencyProperty::UnsetValue();
-                t_savedEmojiFamilies[handle] = {hadLocal ? ff : muxm::FontFamily{nullptr}, hadLocal};
+static bool IsEmojiOnlyOrKeycap(const std::wstring& text) {
+    if (text.empty()) return false;
+    bool hasEmoji = false;
+    for (size_t i = 0; i < text.size(); i++) {
+        wchar_t c = text[i];
+        unsigned cp = static_cast<unsigned>(c);
+        if (c >= 0xD800 && c <= 0xDBFF && i + 1 < text.size()) {
+            const wchar_t low = text[i + 1];
+            if (low >= 0xDC00 && low <= 0xDFFF) {
+                cp = 0x10000 + ((static_cast<unsigned>(c) - 0xD800) << 10) +
+                     (static_cast<unsigned>(low) - 0xDC00);
+                i++;
             }
-            element.FontFamily(muxm::FontFamily(wanted.c_str()));
-            touched++;
-        };
-
-        try {
-            if (auto tb = obj.try_as<muxc::TextBlock>())
-                apply(tb, muxc::TextBlock::FontFamilyProperty(), std::wstring(tb.Text()));
-            else if (auto cp = obj.try_as<muxc::ContentPresenter>())
-                apply(cp, muxc::ContentPresenter::FontFamilyProperty(), BoxedText(cp.Content()));
-            else if (auto rtb = obj.try_as<muxc::RichTextBlock>())
-                apply(rtb, muxc::RichTextBlock::FontFamilyProperty(), RichTextText(rtb));
-            else if (auto ctrl = obj.try_as<muxc::ContentControl>())
-                apply(ctrl, muxc::Control::FontFamilyProperty(), BoxedText(ctrl.Content()));
-        } catch (...) {}
+        }
+        if (cp == 0x20E3) return true;  // keycap sequence wants Noto first
+        if (IsEmojiCodePoint(cp) || cp == 0x200D || (cp >= 0x1F3FB && cp <= 0x1F3FF)) {
+            hasEmoji = true;
+            continue;
+        }
+        if (cp == 0x20 || cp == 0x09 || cp == 0x0A || cp == 0x0D) continue;
+        return false;  // contains normal text -> keep text font first
     }
+    return hasEmoji;
+}
 
-    if (touched > 0) Log(L"notoEmoji: stacked %s on %zu elements", family.c_str(), touched);
+static void ApplyFontToInlineCollection(
+    const winrt::Microsoft::UI::Xaml::Documents::InlineCollection& inlines,
+    bool varOn, bool notoOn, bool notoMono) {
+    try {
+        for (auto const& item : inlines) {
+            auto local = item.ReadLocalValue(
+                winrt::Microsoft::UI::Xaml::Documents::TextElement::FontFamilyProperty());
+            if (local != mux::DependencyProperty::UnsetValue()) {
+                auto ff = item.FontFamily();
+                const std::wstring src = ff ? std::wstring(ff.Source()) : L"";
+                std::wstring text;
+                if (auto run = item.try_as<winrt::Microsoft::UI::Xaml::Documents::Run>()) {
+                    text = std::wstring(run.Text());
+                }
+                const bool emojiFirst = notoOn && !text.empty() && TextHasEmoji(text) && IsEmojiOnlyOrKeycap(text);
+                const std::wstring wanted = Fonts::ComposeUiFontChain(src, varOn, notoOn, notoMono, emojiFirst);
+                if (!wanted.empty() && src != wanted) {
+                    item.FontFamily(muxm::FontFamily(wanted.c_str()));
+                }
+            }
+            if (auto span = item.try_as<winrt::Microsoft::UI::Xaml::Documents::Span>()) {
+                ApplyFontToInlineCollection(span.Inlines(), varOn, notoOn, notoMono);
+            }
+        }
+    } catch (...) {}
+}
+
+static void ApplyFontToInlines(const muxc::TextBlock& tb, bool varOn, bool notoOn, bool notoMono) {
+    try {
+        ApplyFontToInlineCollection(tb.Inlines(), varOn, notoOn, notoMono);
+    } catch (...) {}
+}
+
+static void ApplyFontToRichBlocks(const muxc::RichTextBlock& rtb, bool varOn, bool notoOn, bool notoMono) {
+    try {
+        for (auto const& block : rtb.Blocks()) {
+            auto local = block.ReadLocalValue(
+                winrt::Microsoft::UI::Xaml::Documents::TextElement::FontFamilyProperty());
+            if (local != mux::DependencyProperty::UnsetValue()) {
+                auto ff = block.FontFamily();
+                const std::wstring src = ff ? std::wstring(ff.Source()) : L"";
+                const std::wstring wanted = Fonts::ComposeUiFontChain(src, varOn, notoOn, notoMono, false);
+                if (!wanted.empty() && src != wanted) {
+                    block.FontFamily(muxm::FontFamily(wanted.c_str()));
+                }
+            }
+            if (auto para = block.try_as<winrt::Microsoft::UI::Xaml::Documents::Paragraph>()) {
+                ApplyFontToInlineCollection(para.Inlines(), varOn, notoOn, notoMono);
+            }
+        }
+    } catch (...) {}
+}
+
+static void UpdateNotoEmoji() {
+    // Handled inside the unified UpdateSegoeUiVariable() pass so Segoe UI
+    // Variable Display and Noto Color Emoji always compose cleanly instead of
+    // overwriting each other.
+    if (!t_savedEmojiFamilies.empty()) {
+        t_savedEmojiFamilies.clear();
+    }
 }
 
 struct Target {
@@ -5625,7 +6898,16 @@ static void EvaluateNode(const Target& target, DWORD thread) {
         ApplyOpacity(handle, L"0.7", false);
     } else if (name == L"SidebarFloatingSurface") {
         UpdateSidebarGrain(handle, g_sidebarGrain.load());
-        ApplyOpacity(handle, L"0.7", g_translucentSidebar.load());
+        int t = g_materialTransparency.load();
+        if (t < 0) t = 0;
+        if (t > 100) t = 100;
+        int b = g_materialBlur.load();
+        if (b < 0) b = 0;
+        if (b > 100) b = 100;
+        double op = (std::min)(0.94, (0.90 - (0.72 * t / 100.0)) + (0.08 * b / 100.0));
+        wchar_t opBuf[16]{};
+        swprintf_s(opBuf, L"%.2f", op);
+        ApplyOpacity(handle, opBuf, g_translucentSidebar.load());
     } else if (name == L"SidebarFloatingTint") {
         // The surface's opacity already fades its tint; fading both doubles up.
         ApplyOpacity(handle, L"0.7", false);
@@ -5641,7 +6923,7 @@ static void EvaluateNode(const Target& target, DWORD thread) {
     } else if (childIndex == 0 && (type.find(L"Grid") != std::wstring::npos)) {
         InstanceHandle up2 = GetAncestorHandle(handle, 2);
         if (GetNodeName(up2) == L"ClientAreaPresenter") {
-            ApplyMargin(handle, L"0,0,0,0", g_edgeToEdge.load());
+            ApplyMargin(handle, L"0,0,0,0", EdgeToEdgeActiveForHandle(handle));
         }
     }
 }
@@ -5704,9 +6986,11 @@ static void ApplyAllOnThisThread() {
 
     UpdateHiddenToolbar();
     UpdateSquareCorners();
+    AdvancedColors::ApplyTheme();
     UpdateWindowMaterial();
     UpdateSidebarTranslucency();
     UpdateCleanSearchBox();
+    SuppressPreviewDimmingOverlay(ArtifactPreviewOpen());
     UpdateNewTabPainting();
     UpdateDownloadsPopup();
     UpdatePinnedTabBorder();
@@ -5753,28 +7037,179 @@ static bool IsMainDiaWindow(HWND hwnd) {
     return true;
 }
 
+static bool IsWindowFullscreenOrZoomed(HWND hwnd) {
+    if (!hwnd || !IsWindow(hwnd)) return false;
+    if (IsZoomed(hwnd)) return true;
+    HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof(mi)};
+    RECT rc{};
+    if (mon && GetMonitorInfoW(mon, &mi) && GetWindowRect(hwnd, &rc)) {
+        return rc.left <= mi.rcMonitor.left && rc.top <= mi.rcMonitor.top &&
+               rc.right >= mi.rcMonitor.right && rc.bottom >= mi.rcMonitor.bottom;
+    }
+    return false;
+}
+
+static bool EdgeToEdgeActiveForHandle(InstanceHandle handle) {
+    if (!g_edgeToEdge.load()) return false;
+    if (!g_edgeToEdgeFullscreenOnly.load()) return true;
+    auto fe = Obj<mux::FrameworkElement>(handle);
+    if (!fe) return false;
+    auto root = fe.XamlRoot();
+    if (!root) return false;
+    return IsWindowFullscreenOrZoomed(TopWindowFor(root));
+}
+
+// Windows app-mode preference, used to restore DWM immersive dark mode to
+// the system value when Advanced Colors has no Light/Dark override.
+static bool SystemPrefersLightTheme() {
+    DWORD light = 0;
+    DWORD cb = sizeof(light);
+    if (RegGetValueW(HKEY_CURRENT_USER,
+                     L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &cb) ==
+        ERROR_SUCCESS) {
+        return light != 0;
+    }
+    return false;
+}
+
 static void ApplyDwmToProcessWindows() {
     DWORD currentPid = GetCurrentProcessId();
     EnumWindows([](HWND hwnd, LPARAM lParam) -> BOOL {
         if (!IsMainDiaWindow(hwnd)) return TRUE;
 
-        // Border: 0xFFFFFFFE (DWMWA_COLOR_NONE) disables the window border for edgeToEdge,
-        // 0xFFFFFFFF (DWMWA_COLOR_DEFAULT) restores Windows 11 default border.
-        COLORREF border = g_edgeToEdge.load() ? 0xFFFFFFFE : 0xFFFFFFFF;
-        DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &border, sizeof(border));
+        // Use BLACK_BRUSH rather than HOLLOW_BRUSH so Win32 WM_ERASEBKGND clears
+        // the GDI surface around the XAML island to 0x00000000 instead of leaving
+        // unpainted #FFFFFF white pixels along the 2px frame border.
+        if (GetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND) != reinterpret_cast<LONG_PTR>(GetStockObject(BLACK_BRUSH))) {
+            SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, reinterpret_cast<LONG_PTR>(GetStockObject(BLACK_BRUSH)));
+        }
 
-        // Window corners: 1 (DWMWCP_DONOTROUND) if squareSidebarCorners is enabled,
-        // 2 (DWMWCP_ROUND) to restore Windows 11 rounded corners when disabled.
+        // If Dia restored a floating window size while leaving WS_MAXIMIZE set,
+        // DWM disables rounded corners and exposes the 11px off-screen maximize
+        // border on all four sides. Clear the stale WS_MAXIMIZE bit in place.
+        LONG_PTR curStyle = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        bool clearedStaleMax = false;
+        if ((curStyle & WS_MAXIMIZE) != 0) {
+            RECT wr{};
+            HMONITOR mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            MONITORINFO mi{sizeof(mi)};
+            if (mon && GetMonitorInfoW(mon, &mi) && GetWindowRect(hwnd, &wr)) {
+                int w = wr.right - wr.left;
+                int h = wr.bottom - wr.top;
+                int mw = mi.rcWork.right - mi.rcWork.left;
+                int mh = mi.rcWork.bottom - mi.rcWork.top;
+                if (w < mw - 40 || h < mh - 40) {
+                    SetWindowLongPtrW(hwnd, GWL_STYLE, curStyle & ~static_cast<LONG_PTR>(WS_MAXIMIZE));
+                    clearedStaleMax = true;
+                    Log(L"dwm: cleared stale WS_MAXIMIZE on floating hwnd=0x%p (%dx%d vs work %dx%d)",
+                        hwnd, w, h, mw, mh);
+                }
+            }
+        }
+
+        // Only call DwmSetWindowAttribute when a value actually differs so DWM
+        // does not re-create the window frame and flash borders every second.
+        auto setDwmIfDiff = [hwnd](DWORD attr, int wanted) {
+            int cur = 0;
+            if (FAILED(DwmGetWindowAttribute(hwnd, attr, &cur, sizeof(cur))) || cur != wanted) {
+                DwmSetWindowAttribute(hwnd, attr, &wanted, sizeof(wanted));
+            }
+        };
+
+        // Border: 0xFFFFFFFE (DWMWA_COLOR_NONE) disables the white/grey window border
+        // when edgeToEdge or windowMaterial is active; 0xFFFFFFFF restores default.
+        bool materialOn = !g_cfg.windowMaterial.empty() && g_cfg.windowMaterial != L"default" &&
+                          g_cfg.windowMaterial != L"none";
+        bool edgeActive = (g_edgeToEdge.load() &&
+                           (!g_edgeToEdgeFullscreenOnly.load() || IsWindowFullscreenOrZoomed(hwnd))) ||
+                          materialOn;
+        int wantBorder = edgeActive ? static_cast<int>(0xFFFFFFFE) : static_cast<int>(0xFFFFFFFF);
         int corners = g_squareSidebarCorners.load() ? 1 /* DWMWCP_DONOTROUND */ : 2 /* DWMWCP_ROUND */;
-        DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corners, sizeof(corners));
+        const int globalMode = g_themeMode.load();
+        int themeMode = (globalMode != 0) ? globalMode : AdvancedColors::GetActiveThemeMode();
+        bool advActive = false, advHasColor = false;
+        int advMode = 0;
+        winrt::Windows::UI::Color advPreview{};
+        AdvancedColors::GetProfileSummary(Engine_ActiveProfileName(), advActive, advHasColor,
+                                          advMode, advPreview);
+        const bool forceImmersive = (globalMode == 1 || globalMode == 2) ||
+                                    ((themeMode == 1 || themeMode == 2) && advHasColor);
+        int wantDark = forceImmersive ? ((themeMode == 2) ? 1 : 0)
+                                      : (SystemPrefersLightTheme() ? 0 : 1);
+        setDwmIfDiff(20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, wantDark);
 
-        // Material: DWMSBT_AUTO (0), DWMSBT_NONE (1), DWMSBT_MAINWINDOW (2), DWMSBT_TRANSIENTWINDOW (3), DWMSBT_TABBEDWINDOW (4)
-        int material = 0; // DWMSBT_AUTO (0 restores default window rendering)
-        if (g_cfg.windowMaterial == L"mica") material = 2;
-        else if (g_cfg.windowMaterial == L"acrylic") material = 3;
-        else if (g_cfg.windowMaterial == L"micaalt") material = 4;
-        else material = 0; // default or none -> DWMSBT_AUTO so DWM does not force black!
-        DwmSetWindowAttribute(hwnd, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */, &material, sizeof(material));
+        struct AppliedDwm { int border; int corners; bool hadValues; };
+        static thread_local std::map<HWND, AppliedDwm> s_appliedDwm;
+        auto& prev = s_appliedDwm[hwnd];
+
+        HRESULT borderHr = S_OK;
+        if (!prev.hadValues || prev.border != wantBorder || clearedStaleMax) {
+            borderHr = DwmSetWindowAttribute(hwnd, 34 /* DWMWA_BORDER_COLOR */, &wantBorder, sizeof(wantBorder));
+        }
+
+        int curCorners = 0;
+        HRESULT hrGetCorners = DwmGetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &curCorners, sizeof(curCorners));
+        HRESULT cornerHr = S_OK;
+        bool cornersDirty = clearedStaleMax;
+        if (!prev.hadValues || prev.corners != corners || FAILED(hrGetCorners) || curCorners != corners || clearedStaleMax) {
+            cornerHr = DwmSetWindowAttribute(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &corners, sizeof(corners));
+            if (!prev.hadValues || prev.corners != corners) cornersDirty = true;
+        }
+
+        // Let WinUI 3's DesktopWindowXamlSource SystemBackdrop manage composition
+        // backdrop without conflicting DWMWA_SYSTEMBACKDROP_TYPE overrides.
+        int material = 0; // DWMSBT_AUTO
+        setDwmIfDiff(38 /* DWMWA_SYSTEMBACKDROP_TYPE */, material);
+
+        if (cornersDirty) {
+            SetWindowPos(hwnd, nullptr, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        }
+        prev = {wantBorder, corners, true};
+
+        struct LoggedDwm { int border; int corners; LONG_PTR style; LONG_PTR ex; };
+        static thread_local std::map<HWND, LoggedDwm> s_loggedDwm;
+        LONG_PTR st = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+        auto it = s_loggedDwm.find(hwnd);
+        if (it == s_loggedDwm.end() || it->second.border != wantBorder || it->second.corners != corners ||
+            it->second.style != st || it->second.ex != ex) {
+            s_loggedDwm[hwnd] = {wantBorder, corners, st, ex};
+            RECT wr{}, cr{}, efb{};
+            GetWindowRect(hwnd, &wr);
+            GetClientRect(hwnd, &cr);
+            DwmGetWindowAttribute(hwnd, 9 /* DWMWA_EXTENDED_FRAME_BOUNDS */, &efb, sizeof(efb));
+            int visThick = -1;
+            DwmGetWindowAttribute(hwnd, 37 /* DWMWA_VISIBLE_FRAME_BORDER_THICKNESS */, &visThick, sizeof(visThick));
+            RECT rgnBox{};
+            int rgnType = GetWindowRgnBox(hwnd, &rgnBox);
+            Log(L"dwm: hwnd=0x%p border=0x%08X(hr=0x%08X) corners=%d(cur=%d,hr=0x%08X) st=0x%llX ex=0x%llX visThick=%d rgn=%d wr=(%ld,%ld,%ld,%ld) efb=(%ld,%ld,%ld,%ld) cr=(%ldx%ld) mat=%s",
+                hwnd, static_cast<unsigned>(wantBorder), static_cast<unsigned>(borderHr),
+                corners, curCorners, static_cast<unsigned>(cornerHr),
+                static_cast<unsigned long long>(st), static_cast<unsigned long long>(ex),
+                visThick, rgnType,
+                wr.left, wr.top, wr.right, wr.bottom,
+                efb.left, efb.top, efb.right, efb.bottom,
+                cr.right - cr.left, cr.bottom - cr.top,
+                g_cfg.windowMaterial.c_str());
+            EnumChildWindows(hwnd, [](HWND child, LPARAM parentPtr) -> BOOL {
+                wchar_t ccls[128]{};
+                GetClassNameW(child, ccls, ARRAYSIZE(ccls));
+                RECT cw{}, pwr{};
+                GetWindowRect(child, &cw);
+                GetWindowRect(reinterpret_cast<HWND>(parentPtr), &pwr);
+                LONG_PTR cst = GetWindowLongPtrW(child, GWL_STYLE);
+                LONG_PTR cex = GetWindowLongPtrW(child, GWL_EXSTYLE);
+                Log(L"  child hwnd=0x%p cls='%s' off=(%ld,%ld,%ld,%ld) sz=(%ldx%ld) st=0x%llX ex=0x%llX vis=%d",
+                    child, ccls, cw.left - pwr.left, cw.top - pwr.top, cw.right - pwr.right, cw.bottom - pwr.bottom,
+                    cw.right - cw.left, cw.bottom - cw.top,
+                    static_cast<unsigned long long>(cst), static_cast<unsigned long long>(cex),
+                    IsWindowVisible(child) ? 1 : 0);
+                return TRUE;
+            }, reinterpret_cast<LPARAM>(hwnd));
+        }
         return TRUE;
     }, (LPARAM)currentPid);
 }
@@ -5912,6 +7347,7 @@ struct BoundChoice {
 static thread_local std::vector<BoundChoice> t_choices;
 
 static thread_local winrt::weak_ref<muxc::ComboBox> t_presetBox;
+static thread_local winrt::weak_ref<muxc::ComboBox> t_tabsThemeBox;
 static thread_local bool t_syncing = false;
 
 struct TweakOption {
@@ -5958,10 +7394,12 @@ static bool GetTweakBool(const std::wstring& key) {
     if (key == L"toolbarColor") return g_cfg.toolbarColor;
     if (key == L"peek") return g_cfg.peek;
     if (key == L"profileEmoji") return g_cfg.profileEmoji;
+    if (key == L"advancedColors") return g_cfg.advancedColors;
     if (key == L"sidebarGrain") return g_cfg.sidebarGrain;
     if (key == L"hideTabHoverCard") return g_cfg.hideTabHoverCard;
     if (key == L"hideLinkAddress") return g_cfg.hideLinkAddress;
     if (key == L"arcPinnedTabs") return g_cfg.arcPinnedTabs;
+    if (key == L"arcBoosts") return g_cfg.arcBoosts;
     if (key == L"hideHistorySuggestions") return g_cfg.hideHistorySuggestions;
     if (key == L"dontPopUpDownloads") return g_cfg.dontPopUpDownloads;
     if (key == L"squareSidebarCorners") return g_cfg.squareSidebarCorners;
@@ -5971,12 +7409,22 @@ static bool GetTweakBool(const std::wstring& key) {
     if (key == L"notoEmoji") return g_cfg.notoEmoji;
     if (key == L"developerMode") return g_cfg.developerMode;
     if (key == L"developerModeLocalhost") return g_cfg.developerModeLocalhost;
+    if (key == L"ctrlSpaces") return g_cfg.ctrlSpaces;
+    if (key == L"undoCloseTab") return g_cfg.undoCloseTab;
+    if (key == L"zoomOnDoubleClick") return g_cfg.zoomOnDoubleClick;
+    if (key == L"localTweaks") return g_cfg.localTweaks;
+    if (LocalTweaks::HasKey(key)) {
+        int def = LocalTweaks::GetDefaultOn(key) ? 1 : 0;
+        return GetPrivateProfileIntW(L"tweaks", key.c_str(), def, g_configPath) != 0;
+    }
     return false;
 }
 
 static std::wstring GetTweakString(const std::wstring& key) {
     if (key == L"windowMaterial") return g_cfg.windowMaterial;
+    if (key == L"themeMode") return g_cfg.themeMode;
     if (key == L"hideToolbarMode") return g_cfg.hideToolbarMode;
+    if (key == L"edgeToEdgeMode") return g_cfg.edgeToEdgeMode;
     if (key == L"sidebarGrainMaterial") return g_cfg.sidebarGrainMaterial;
     if (key == L"sidebarGrainAmount") return std::to_wstring(g_cfg.sidebarGrainAmount);
     if (key == L"sidebarGrainSoftness") return std::to_wstring(g_cfg.sidebarGrainSoftness);
@@ -5984,8 +7432,15 @@ static std::wstring GetTweakString(const std::wstring& key) {
     if (key == L"preset") return g_cfg.preset;
     if (key == L"peekTrigger") return g_cfg.peekTrigger;
     if (key == L"peekAnimation") return g_cfg.peekAnimation;
+    if (key == L"peekExpand") return g_cfg.peekExpand;
     if (key == L"profileEmojiText") return g_cfg.profileEmojiText;
     if (key == L"notoEmojiFont") return g_cfg.notoEmojiFont;
+    if (LocalTweaks::HasKey(key)) {
+        std::wstring def = LocalTweaks::GetDefaultValue(key);
+        wchar_t val[128]{};
+        GetPrivateProfileStringW(L"tweaks", key.c_str(), def.c_str(), val, _countof(val), g_configPath);
+        return val;
+    }
     return L"";
 }
 
@@ -6006,6 +7461,8 @@ struct MaterialControlState {
     winrt::weak_ref<mux::FrameworkElement> card;
     winrt::weak_ref<muxc::Slider> slider;
     winrt::weak_ref<muxc::TextBlock> label;
+    winrt::weak_ref<muxc::Slider> blurSlider;
+    winrt::weak_ref<muxc::TextBlock> blurLabel;
 };
 static thread_local MaterialControlState t_materialControls;
 
@@ -6042,6 +7499,10 @@ static void SyncToggles() {
                 }
             }
         }
+    }
+    if (auto tb = t_tabsThemeBox.get()) {
+        int wantIdx = (g_cfg.themeMode == L"light") ? 1 : (g_cfg.themeMode == L"dark") ? 2 : 0;
+        if (tb.SelectedIndex() != wantIdx) tb.SelectedIndex(wantIdx);
     }
     if (auto c = t_grainControls.card.get()) {
         c.Visibility(g_cfg.sidebarGrain ? mux::Visibility::Visible : mux::Visibility::Collapsed);
@@ -6086,8 +7547,7 @@ static void SyncToggles() {
     if (auto c = t_materialControls.card.get()) {
         bool materialOn = !g_cfg.windowMaterial.empty() && g_cfg.windowMaterial != L"default" &&
                           g_cfg.windowMaterial != L"none";
-        c.Visibility(g_cfg.translucentSidebar && materialOn ? mux::Visibility::Visible
-                                                           : mux::Visibility::Collapsed);
+        c.Visibility(materialOn ? mux::Visibility::Visible : mux::Visibility::Collapsed);
     }
     if (auto s = t_materialControls.slider.get()) {
         if (static_cast<int>(s.Value()) != g_cfg.materialTransparency) {
@@ -6096,6 +7556,14 @@ static void SyncToggles() {
     }
     if (auto l = t_materialControls.label.get()) {
         l.Text(std::to_wstring(g_cfg.materialTransparency) + L"%");
+    }
+    if (auto bs = t_materialControls.blurSlider.get()) {
+        if (static_cast<int>(bs.Value()) != g_cfg.materialBlur) {
+            bs.Value(g_cfg.materialBlur);
+        }
+    }
+    if (auto bl = t_materialControls.blurLabel.get()) {
+        bl.Text(std::to_wstring(g_cfg.materialBlur) + L"%");
     }
     t_syncing = false;
 }
@@ -6116,11 +7584,13 @@ static void SetTweak(const std::wstring& key, const std::wstring& value) {
 
     ReadConfig();
 
-    if (key == L"edgeToEdge" || key == L"squareSidebarCorners" || key == L"windowMaterial") {
+    if (key == L"edgeToEdge" || key == L"squareSidebarCorners" || key == L"windowMaterial" ||
+        key == L"translucentSidebar" || key == L"themeMode") {
         ApplyDwmToProcessWindows();
     }
 
     ApplyAllOnThisThread();
+    LocalTweaks::NotifyApply(key, value != L"0" && value != L"false", value);
     SyncToggles();
 }
 
@@ -6139,7 +7609,7 @@ static void ApplyPreset(const std::wstring& preset) {
             L"revealToolbarOnHover", L"showToolbarWithSidebar", L"showToolbarOnNewTab",
             L"showAddressField", L"hideSidebarButton", L"peek", L"hideTrafficLights",
             L"hideChatButton", L"hidePersonalizeButton", L"hideUpgradeBanner",
-            L"hideTabSearchButton", L"profileEmoji", L"sidebarGrain", L"pinnedExtensions",
+            L"hideTabSearchButton", L"profileEmoji", L"advancedColors", L"sidebarGrain", L"pinnedExtensions",
             L"hideLoadingAnimation", L"hidePinnedTabBorder", L"hideTabHoverCard",
             L"translucentSidebar", L"dontPopUpDownloads", L"cleanSearchBox", L"newTabPainting", L"hideLinkAddress",
             L"keepWindowsActive"
@@ -6318,7 +7788,7 @@ static mux::FrameworkElement BuildMaterialOptionsRow() {
     card.Children().Append(headerGrid);
 
     muxc::TextBlock hint;
-    hint.Text(L"How much the space colour fades while the sidebar is open. 100% leaves only the window material.");
+    hint.Text(L"How translucent the window is. 100% lets the backdrop show through; 0% keeps full profile colour.");
     hint.FontSize(12);
     hint.TextWrapping(mux::TextWrapping::Wrap);
     hint.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
@@ -6343,14 +7813,63 @@ static mux::FrameworkElement BuildMaterialOptionsRow() {
         UpdateStateJson(L"materialTransparency", std::to_wstring(val));
     });
 
+    muxc::Grid blurHeaderGrid;
+    muxc::ColumnDefinition bhc0, bhc1;
+    bhc0.Width(mux::GridLength{1, mux::GridUnitType::Star});
+    bhc1.Width(mux::GridLengthHelper::Auto());
+    blurHeaderGrid.ColumnDefinitions().Append(bhc0);
+    blurHeaderGrid.ColumnDefinitions().Append(bhc1);
+
+    muxc::TextBlock blurHeader;
+    blurHeader.Text(L"Blur");
+    blurHeader.FontSize(13);
+    blurHeader.FontWeight(winrt::Windows::UI::Text::FontWeight{600});
+    muxc::Grid::SetColumn(blurHeader, 0);
+    blurHeaderGrid.Children().Append(blurHeader);
+
+    muxc::TextBlock blurPercent;
+    blurPercent.Text(std::to_wstring(g_cfg.materialBlur) + L"%");
+    blurPercent.FontSize(13);
+    blurPercent.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
+    muxc::Grid::SetColumn(blurPercent, 1);
+    blurHeaderGrid.Children().Append(blurPercent);
+    card.Children().Append(blurHeaderGrid);
+
+    muxc::TextBlock blurHint;
+    blurHint.Text(L"Controls the frosted diffusion intensity over the window material.");
+    blurHint.FontSize(12);
+    blurHint.TextWrapping(mux::TextWrapping::Wrap);
+    blurHint.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
+    card.Children().Append(blurHint);
+
+    muxc::Slider blurSlider;
+    blurSlider.Minimum(0);
+    blurSlider.Maximum(100);
+    blurSlider.StepFrequency(1);
+    blurSlider.Value(g_cfg.materialBlur);
+    blurSlider.Margin(mux::Thickness{0, -4, 0, 4});
+    card.Children().Append(blurSlider);
+
+    blurSlider.ValueChanged([blurPercent](auto&&, muxc::Primitives::RangeBaseValueChangedEventArgs const& e) {
+        if (t_syncing) return;
+        int val = static_cast<int>(e.NewValue());
+        blurPercent.Text(std::to_wstring(val) + L"%");
+        g_cfg.materialBlur = val;
+        g_materialBlur.store(val);
+        ApplyAllOnThisThread();
+        WritePrivateProfileStringW(L"tweaks", L"materialBlur", std::to_wstring(val).c_str(), g_configPath);
+        UpdateStateJson(L"materialBlur", std::to_wstring(val));
+    });
+
     t_materialControls.card = winrt::make_weak(card.as<mux::FrameworkElement>());
     t_materialControls.slider = winrt::make_weak(slider);
     t_materialControls.label = winrt::make_weak(percent);
+    t_materialControls.blurSlider = winrt::make_weak(blurSlider);
+    t_materialControls.blurLabel = winrt::make_weak(blurPercent);
 
     bool materialOn = !g_cfg.windowMaterial.empty() && g_cfg.windowMaterial != L"default" &&
                       g_cfg.windowMaterial != L"none";
-    card.Visibility(g_cfg.translucentSidebar && materialOn ? mux::Visibility::Visible
-                                                           : mux::Visibility::Collapsed);
+    card.Visibility(materialOn ? mux::Visibility::Visible : mux::Visibility::Collapsed);
     return card;
 }
 
@@ -6548,14 +8067,14 @@ static mux::FrameworkElement BuildProfileEmojiOptionsRow() {
     tb.Text(g_cfg.profileEmojiText.empty() ? L"🦊" : g_cfg.profileEmojiText);
     tb.Width(64);
     tb.FontSize(14);
-    tb.FontFamily(muxm::FontFamily(L"Segoe UI Emoji"));
+    tb.FontFamily(muxm::FontFamily(L"Noto Color Emoji, Noto Color Emoji Flags, Segoe UI Emoji"));
     tb.HorizontalContentAlignment(mux::HorizontalAlignment::Center);
 
     for (const wchar_t* em : presets) {
         muxc::Button btn;
         btn.Content(winrt::box_value(em));
         btn.FontSize(14);
-        btn.FontFamily(muxm::FontFamily(L"Segoe UI Emoji"));
+        btn.FontFamily(muxm::FontFamily(L"Noto Color Emoji, Noto Color Emoji Flags, Segoe UI Emoji"));
         btn.Padding(mux::Thickness{8, 4, 8, 4});
         btn.Click([em, tb](auto&&, auto&&) {
             tb.Text(em);
@@ -6696,109 +8215,1061 @@ static mux::FrameworkElement BuildPaintingTintOptionsRow() {
     return card;
 }
 
+// ---- Profile emoji/icon picker popup --------------------------------------
+// Dia-style picker (Emoji | Icon tabs + search + grid) for the per-profile
+// space icon, opened from Edit Profile > Customize. Emoji render through
+// the Noto Color Emoji chain; icons are Segoe Fluent glyphs. Values are
+// stored via SaveProfileEmoji: plain emoji text, or L"icon:" + glyph char.
+// (kNotoEmojiChain is defined near GetProfileEmoji above.)
+
+struct EmojiPickEntry {
+    const wchar_t* text;
+    const wchar_t* keywords;
+};
+static const EmojiPickEntry kEmojiLibrary[] = {
+    {L"\U0001F600", L"grinning face smile happy"}, {L"\U0001F601", L"beaming face smile"},
+    {L"\U0001F602", L"joy laugh tears happy"}, {L"\U0001F923", L"rolling laugh rofl"},
+    {L"\U0001F60A", L"smiling blushing face"}, {L"\U0001F60D", L"heart eyes love crush"},
+    {L"\U0001F618", L"face blowing kiss"}, {L"\U0001F60E", L"sunglasses cool face"},
+    {L"\U0001F914", L"thinking face ponder"}, {L"\U0001F928", L"raised eyebrow face"},
+    {L"\U0001F610", L"neutral face"}, {L"\U0001F611", L"expressionless face"},
+    {L"\U0001F636", L"face without mouth quiet"}, {L"\U0001F642", L"slightly smiling face"},
+    {L"\U0001F609", L"winking face"}, {L"\U0001F60B", L"face savoring food yum"},
+    {L"\U0001F61B", L"face with tongue"}, {L"\U0001F61C", L"winking tongue silly"},
+    {L"\U0001F92A", L"zany crazy face"}, {L"\U0001F60C", L"relieved calm face"},
+    {L"\U0001F634", L"sleepy face tired"}, {L"\U0001F637", L"face with mask sick"},
+    {L"\U0001F912", L"face thermometer fever"}, {L"\U0001F915", L"face bandage hurt"},
+    {L"\U0001F974", L"woozy dizzy face"}, {L"\U0001F635", L"dizzy face knocked out"},
+    {L"\U0001F92F", L"exploding head mind blown"}, {L"\U0001F973", L"partying face celebrate"},
+    {L"\U0001F622", L"crying face sad tear"}, {L"\U0001F62D", L"loudly crying sob"},
+    {L"\U0001F631", L"face screaming fear"}, {L"\U0001F633", L"flushed embarrassed face"},
+    {L"\U0001F97A", L"pleading puppy eyes face"}, {L"\U0001F621", L"pouting angry mad face"},
+    {L"\U0001F620", L"angry face mad"}, {L"\U0001F92C", L"face swearing symbols"},
+    {L"\U0001F608", L"smiling devil evil"}, {L"\U0001F47F", L"angry devil face"},
+    {L"\U0001F480", L"skull death"}, {L"\U0001F47B", L"ghost spooky"},
+    {L"\U0001F47D", L"alien face"}, {L"\U0001F916", L"robot face"},
+    {L"\U0001F383", L"jack lantern halloween pumpkin"}, {L"\U0001F63A", L"grinning cat"},
+    {L"\U0001F638", L"smiling cat happy"}, {L"\U0001F639", L"cat joy tears laugh"},
+    {L"\U0001F63B", L"cat heart eyes love"}, {L"\U0001F63C", L"cat smirk wry"},
+    {L"\U0001F640", L"weary cat scream"}, {L"\U0001F63F", L"crying cat sad"},
+    {L"\U0001F63E", L"pouting cat angry"}, {L"\U0001F98A", L"fox face"},
+    {L"\U0001F431", L"cat face"}, {L"\U0001F436", L"dog face puppy"},
+    {L"\U0001F43C", L"panda bear face"}, {L"\U0001F428", L"koala bear face"},
+    {L"\U0001F42F", L"tiger face"}, {L"\U0001F981", L"lion face"},
+    {L"\U0001F42E", L"cow face"}, {L"\U0001F437", L"pig face"},
+    {L"\U0001F438", L"frog face"}, {L"\U0001F435", L"monkey face"},
+    {L"\U0001F648", L"see no evil monkey"}, {L"\U0001F414", L"chicken bird"},
+    {L"\U0001F427", L"penguin bird"}, {L"\U0001F989", L"owl bird"},
+    {L"\U0001F984", L"unicorn face"}, {L"\U0001F41D", L"bee honey insect"},
+    {L"\U0001F98B", L"butterfly insect"}, {L"\U0001F422", L"turtle animal"},
+    {L"\U0001F419", L"octopus animal"}, {L"\U0001F996", L"dinosaur t-rex animal"},
+    {L"\U0001F433", L"whale spouting ocean"}, {L"\U0001F338", L"cherry blossom flower pink"},
+    {L"\U0001F33A", L"hibiscus flower"}, {L"\U0001F33B", L"sunflower flower"},
+    {L"\U0001F339", L"rose flower"}, {L"\U0001F337", L"tulip flower"},
+    {L"\U0001F30D", L"earth globe world planet"}, {L"\U0001F319", L"crescent moon night"},
+    {L"\u2B50", L"white star"}, {L"\u2600\uFE0F", L"sun sunny weather"},
+    {L"\U0001F308", L"rainbow weather"}, {L"\U0001F525", L"fire flame hot"},
+    {L"\U0001F4A7", L"droplet water"}, {L"\u2744\uFE0F", L"snowflake cold weather"},
+    {L"\u26A1", L"high voltage zap lightning"}, {L"\U0001F31F", L"glowing star sparkle"},
+    {L"\U0001F384", L"christmas tree holiday"}, {L"\U0001F340", L"four leaf clover luck"},
+    {L"\U0001F34E", L"red apple fruit"}, {L"\U0001F353", L"strawberry fruit berry"},
+    {L"\U0001F34B", L"lemon fruit sour"}, {L"\U0001F355", L"pizza slice food"},
+    {L"\U0001F354", L"hamburger burger food"}, {L"\U0001F32E", L"taco food mexican"},
+    {L"\U0001F369", L"doughnut donut sweet"}, {L"\U0001F366", L"soft ice cream dessert"},
+    {L"\u2615", L"hot beverage coffee tea"}, {L"\U0001F37A", L"beer mug drink"},
+    {L"\U0001F382", L"birthday cake party"}, {L"\U0001F680", L"rocket ship space launch"},
+    {L"\U0001F4BB", L"laptop computer"}, {L"\U0001F4F1", L"mobile phone cellphone"},
+    {L"\u231A", L"watch clock"}, {L"\U0001F4F7", L"camera photo picture"},
+    {L"\U0001F4A1", L"light bulb idea"}, {L"\U0001F3A8", L"artist palette art paint"},
+    {L"\U0001F3B5", L"musical note music"}, {L"\U000026BD", L"soccer ball football"},
+    {L"\U0001F3C0", L"basketball ball sport"}, {L"\U0001F697", L"automobile car vehicle"},
+    {L"\u2708\uFE0F", L"airplane plane travel"}, {L"\U0001F3E0", L"house home"},
+    {L"\U0001F381", L"wrapped gift present"}, {L"\U0001F388", L"balloon party"},
+    {L"\U0001F3C6", L"trophy winner sport"}, {L"\U0001F48E", L"gem stone diamond jewel"},
+    {L"\U0001F511", L"key lock"}, {L"\U0001F4B0", L"money bag cash dollar"},
+    {L"\U0001F4DA", L"books library study"}, {L"\u270F\uFE0F", L"pencil write draw"},
+    {L"\U0001F4CC", L"pushpin pin"}, {L"\u2702\uFE0F", L"scissors cut"},
+    {L"\U0001F512", L"locked lock security"}, {L"\u2764\uFE0F", L"red heart love"},
+    {L"\U0001F49C", L"purple heart love"}, {L"\U0001F499", L"blue heart love"},
+    {L"\U0001F49A", L"green heart love"}, {L"\U0001F49B", L"yellow heart love"},
+    {L"\U0001F5A4", L"black heart love"}, {L"\U0001F90D", L"white heart love"},
+    {L"\U0001F494", L"broken heart sad love"}, {L"\U0001F4AF", L"hundred points perfect"},
+    {L"\u2705", L"check mark button success"}, {L"\u274C", L"cross mark error delete"},
+    {L"\u2753", L"question mark"}, {L"\u2757", L"exclamation mark"},
+    {L"\u26A0\uFE0F", L"warning sign alert"}, {L"\U0001F51E", L"no one under eighteen age"},
+    {L"\u267B\uFE0F", L"recycling symbol"}, {L"\U0001F4A4", L"zzz sleep snore"},
+    {L"\U0001F44D", L"thumbs up like ok"}, {L"\U0001F44E", L"thumbs down dislike"},
+    {L"\U0001F44F", L"clapping hands applause"}, {L"\U0001F64F", L"folded hands pray thanks"},
+    {L"\U0001F4AA", L"flexed biceps strong muscle"}, {L"\U0001FAF6", L"hand heart fingers love"},
+    {L"\U0001F91D", L"handshake deal agreement"}, {L"\U0001F44B", L"waving hand hello hi"},
+    {L"\U0001F389", L"party popper celebrate confetti"},
+};
+
+struct IconPickEntry {
+    wchar_t glyph;
+    const wchar_t* keywords;
+};
+static const IconPickEntry kIconLibrary[] = {
+    {L'\uE700', L"e700 menu hamburger"}, {L'\uE706', L"e706 sun light sunny"},
+    {L'\uE708', L"e708 moon dark night"}, {L'\uE70D', L"e70d chevron up"},
+    {L'\uE710', L"e710 add plus new"}, {L'\uE711', L"e711 close cancel"},
+    {L'\uE712', L"e712 more overflow dots"}, {L'\uE713', L"e713 settings gear"},
+    {L'\uE718', L"e718 refresh reload"}, {L'\uE721', L"e721 search find"},
+    {L'\uE738', L"e738 remove minus"}, {L'\uE74D', L"e74d delete trash"},
+    {L'\uE76B', L"e76b chevron left back"}, {L'\uE76C', L"e76c chevron right forward"},
+    {L'\uE777', L"e777 reset refresh"}, {L'\uE77F', L"e77f person profile account"},
+    {L'\uE790', L"e790 globe world"}, {L'\uE838', L"e838 star favorite"},
+    {L'\uE8AB', L"e8ab shuffle harmony"}, {L'\uE8D2', L"e8d2 emoji face"},
+    {L'\uE945', L"e945 clock auto timer"}, {L'\uE10C', L"e10c"},
+    {L'\uE173', L"e173 back arrow"}, {L'\uE71B', L"e71b"},
+    {L'\uE722', L"e722"}, {L'\uE727', L"e727"},
+    {L'\uE72C', L"e72c"}, {L'\uE72D', L"e72d"},
+    {L'\uE73E', L"e73e check"}, {L'\uE740', L"e740"},
+    {L'\uE74C', L"e74c delete trash"}, {L'\uE756', L"e756"},
+    {L'\uE760', L"e760"}, {L'\uE765', L"e765"},
+    {L'\uE771', L"e771"}, {L'\uE774', L"e774"},
+    {L'\uE783', L"e783"}, {L'\uE7A7', L"e7a7"},
+    {L'\uE7C3', L"e7c3"}, {L'\uE7E8', L"e7e8"},
+    {L'\uE7F4', L"e7f4"}, {L'\uE81C', L"e81c"},
+    {L'\uE81D', L"e81d"}, {L'\uE895', L"e895"},
+    {L'\uE896', L"e896"}, {L'\uE8B0', L"e8b0"},
+    {L'\uE8B1', L"e8b1"}, {L'\uE8B7', L"e8b7"},
+    {L'\uE8BD', L"e8bd eye"}, {L'\uE8DA', L"e8da"},
+    {L'\uE8EA', L"e8ea"}, {L'\uE9E9', L"e9e9"},
+    {L'\uEA80', L"ea80"}, {L'\uEA86', L"ea86"},
+    {L'\uEB52', L"eb52"}, {L'\uEB9F', L"eb9f"},
+    {L'\uEC46', L"ec46"}, {L'\uEC7A', L"ec7a"},
+    {L'\uED25', L"ed25"},
+};
+
+static thread_local struct {
+    muxc::Primitives::Popup popup{nullptr};
+    muxc::StackPanel grid{nullptr};
+    muxc::TextBox search{nullptr};
+    muxc::Border tabEmojiBar{nullptr};
+    muxc::Border tabIconBar{nullptr};
+    muxc::TextBlock tabEmojiLabel{nullptr};
+    muxc::TextBlock tabIconLabel{nullptr};
+    std::wstring profileName;
+    bool iconTab = false;
+    bool popupLight = false;
+    bool suppressSearch = false;
+    std::vector<std::wstring> matches;
+    int rendered = 0;
+    winrt::weak_ref<muxc::ScrollViewer> scroll;
+    winrt::weak_ref<muxc::Button> previewBtn;
+    winrt::weak_ref<muxc::TextBox> customBox;
+} t_emojiPicker;
+
+static void SetEmojiPreviewContent(const muxc::Button& btn, const std::wstring& value) {
+    if (!btn) return;
+    if (value.rfind(L"icon:", 0) == 0 && value.size() > 5) {
+        muxc::FontIcon fi;
+        fi.Glyph(std::wstring(1, value[5]));
+        fi.FontFamily(muxm::FontFamily(L"Segoe Fluent Icons, Segoe MDL2 Assets"));
+        fi.FontSize(16);
+        btn.Content(fi);
+        return;
+    }
+    if (value.empty()) {
+        muxc::TextBlock tb;
+        tb.Text(L"None");
+        tb.FontSize(12);
+        tb.HorizontalAlignment(mux::HorizontalAlignment::Center);
+        tb.VerticalAlignment(mux::VerticalAlignment::Center);
+        btn.Content(tb);
+        return;
+    }
+    muxc::TextBlock tb;
+    tb.Text(value);
+    tb.FontFamily(muxm::FontFamily(kNotoEmojiChain));
+    tb.FontSize(18);
+    tb.HorizontalAlignment(mux::HorizontalAlignment::Center);
+    tb.VerticalAlignment(mux::VerticalAlignment::Center);
+    btn.Content(tb);
+}
+
+static void RefreshEmojiPreview() {
+    if (auto btn = t_emojiPicker.previewBtn.get()) {
+        SetEmojiPreviewContent(btn, GetProfileEmoji(t_emojiPicker.profileName));
+    }
+    if (auto box = t_emojiPicker.customBox.get()) {
+        std::wstring cur = GetProfileEmoji(t_emojiPicker.profileName);
+        if (cur.rfind(L"icon:", 0) == 0) cur = L"";
+        if (box.Text() != cur) box.Text(cur);
+    }
+}
+
+static std::wstring LowerAsciiText(const std::wstring& s) {
+    std::wstring out = s;
+    for (auto& c : out) {
+        if (c >= L'A' && c <= L'Z') c = static_cast<wchar_t>(c - L'A' + L'a');
+    }
+    return out;
+}
+
+// Every codepoint the installed Noto Color Emoji font can actually render,
+// parsed from its cmap (format 12/13groups). Regional-indicator and
+// skin-tone modifier singles are excluded (they only render inside
+// sequences). Falls back to empty when the font file is not present.
+static const std::vector<uint32_t>& NotoEmojiCodepoints() {
+    static const std::vector<uint32_t> s_cps = []() {
+        std::vector<uint32_t> out;
+        wchar_t local[MAX_PATH]{};
+        DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+        if (!n || n >= MAX_PATH) return out;
+        std::wstring full = std::wstring(local) + L"\\Microsoft\\Windows\\Fonts\\NotoColorEmoji.ttf";
+        HANDLE h = CreateFileW(full.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return out;
+        auto readAt = [&](uint64_t off, void* buf, DWORD len) -> bool {
+            LARGE_INTEGER li{};
+            li.QuadPart = static_cast<LONGLONG>(off);
+            if (!SetFilePointerEx(h, li, nullptr, FILE_BEGIN)) return false;
+            DWORD got = 0;
+            return ReadFile(h, buf, len, &got, nullptr) && got == len;
+        };
+        auto be16 = [](const uint8_t* p) -> uint16_t {
+            return static_cast<uint16_t>((p[0] << 8) | p[1]);
+        };
+        auto be32 = [](const uint8_t* p) -> uint32_t {
+            return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) |
+                   (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
+        };
+        uint8_t head[12]{};
+        if (!readAt(0, head, 12)) {
+            CloseHandle(h);
+            return out;
+        }
+        uint16_t numTables = be16(head + 4);
+        uint32_t cmapOff = 0, cmapLen = 0;
+        for (uint16_t i = 0; i < numTables; ++i) {
+            uint8_t e[16]{};
+            if (!readAt(12 + static_cast<uint64_t>(i) * 16, e, 16)) break;
+            if (e[0] == 'c' && e[1] == 'm' && e[2] == 'a' && e[3] == 'p') {
+                cmapOff = be32(e + 8);
+                cmapLen = be32(e + 12);
+            }
+        }
+        if (!cmapOff || cmapLen < 8 || cmapLen > 16 * 1024 * 1024) {
+            CloseHandle(h);
+            return out;
+        }
+        std::vector<uint8_t> cmap(cmapLen);
+        if (!readAt(cmapOff, cmap.data(), cmapLen)) {
+            CloseHandle(h);
+            return out;
+        }
+        CloseHandle(h);
+
+        uint16_t nSub = be16(cmap.data() + 2);
+        uint32_t subOff = 0;
+        for (uint16_t i = 0; i < nSub; ++i) {
+            size_t ro = 4 + static_cast<size_t>(i) * 8;
+            if (ro + 8 > cmap.size()) break;
+            uint32_t off = be32(cmap.data() + ro + 4);
+            if (off + 2 > cmap.size()) continue;
+            uint16_t fmt = be16(cmap.data() + off);
+            if (fmt == 12) {
+                subOff = off;
+                break;
+            }
+            if (fmt == 13 && !subOff) subOff = off;
+        }
+        if (!subOff || subOff + 16 > cmap.size()) return out;
+        uint32_t nGroups = be32(cmap.data() + subOff + 12);
+        for (uint32_t g = 0; g < nGroups; ++g) {
+            size_t go = subOff + 16 + static_cast<size_t>(g) * 12;
+            if (go + 12 > cmap.size()) break;
+            uint32_t start = be32(cmap.data() + go);
+            uint32_t end = be32(cmap.data() + go + 4);
+            if (end < start || end - start > 4096) continue;
+            for (uint32_t cp = start;; ++cp) {
+                const bool bmp = cp >= 0x2000 && cp <= 0x2BFF;
+                const bool astral = cp >= 0x1F000 && cp <= 0x1FAFF;
+                const bool ri = cp >= 0x1F1E6 && cp <= 0x1F1FF;
+                const bool skin = cp >= 0x1F3FB && cp <= 0x1F3FF;
+                if ((bmp || astral) && !ri && !skin) out.push_back(cp);
+                if (cp == end) break;
+            }
+        }
+        return out;
+    }();
+    return s_cps;
+}
+
+static std::wstring EmojiFromCodepoint(uint32_t cp) {
+    std::wstring s;
+    if (cp > 0xFFFF) {
+        cp -= 0x10000;
+        s += static_cast<wchar_t>(0xD800 + (cp >> 10));
+        s += static_cast<wchar_t>(0xDC00 + (cp & 0x3FF));
+    } else {
+        s += static_cast<wchar_t>(cp);
+    }
+    return s;
+}
+
+static void AppendEmojiPickerChunk() {
+    auto grid = t_emojiPicker.grid;
+    if (!grid) return;
+    static const muxm::FontFamily s_notoFF = muxm::FontFamily(kNotoEmojiChain);
+    static const muxm::FontFamily s_fluentFF =
+        muxm::FontFamily(L"Segoe Fluent Icons, Segoe MDL2 Assets");
+    const int total = static_cast<int>(t_emojiPicker.matches.size());
+    const int target = (std::min)(total, t_emojiPicker.rendered + 294);
+    muxc::StackPanel row{nullptr};
+    for (; t_emojiPicker.rendered < target; ++t_emojiPicker.rendered) {
+        const std::wstring value = t_emojiPicker.matches[static_cast<size_t>(t_emojiPicker.rendered)];
+        mux::UIElement content{nullptr};
+        if (value.rfind(L"icon:", 0) == 0 && value.size() > 5) {
+            muxc::FontIcon fi;
+            fi.Glyph(std::wstring(1, value[5]));
+            fi.FontFamily(s_fluentFF);
+            fi.FontSize(17);
+            fi.HorizontalAlignment(mux::HorizontalAlignment::Center);
+            fi.VerticalAlignment(mux::VerticalAlignment::Center);
+            content = fi;
+        } else {
+            muxc::TextBlock tb;
+            tb.Text(value);
+            tb.FontFamily(s_notoFF);
+            tb.FontSize(20);
+            tb.HorizontalAlignment(mux::HorizontalAlignment::Center);
+            tb.VerticalAlignment(mux::VerticalAlignment::Center);
+            content = tb;
+        }
+        muxc::Button btn;
+        btn.Width(40);
+        btn.Height(40);
+        btn.Padding(mux::Thickness{2, 2, 2, 2});
+        btn.CornerRadius(mux::CornerRadius{6, 6, 6, 6});
+        btn.Background(muxm::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0}));
+        btn.BorderThickness(mux::Thickness{0, 0, 0, 0});
+        btn.Content(content);
+        btn.Click([value](auto&&, auto&&) {
+            SaveProfileEmoji(t_emojiPicker.profileName, value);
+            UpdateProfileEmoji();
+            RefreshEmojiPreview();
+            if (t_emojiPicker.popup) t_emojiPicker.popup.IsOpen(false);
+        });
+        if (t_emojiPicker.rendered % 7 == 0) {
+            row = muxc::StackPanel();
+            row.Orientation(muxc::Orientation::Horizontal);
+            row.Spacing(2);
+            grid.Children().Append(row);
+        }
+        row.Children().Append(btn);
+    }
+}
+
+static void RebuildEmojiPickerGrid() {
+    auto grid = t_emojiPicker.grid;
+    if (!grid) return;
+    grid.Children().Clear();
+    t_emojiPicker.matches.clear();
+    t_emojiPicker.rendered = 0;
+
+    std::wstring query;
+    if (auto search = t_emojiPicker.search) {
+        try { query = LowerAsciiText(std::wstring(search.Text())); } catch (...) {}
+    }
+
+    if (!t_emojiPicker.iconTab) {
+        std::set<std::wstring> seen;
+        for (const auto& e : kEmojiLibrary) {
+            if (!query.empty() && std::wstring(e.keywords).find(query) == std::wstring::npos) continue;
+            t_emojiPicker.matches.push_back(e.text);
+            seen.insert(e.text);
+        }
+        for (uint32_t cp : NotoEmojiCodepoints()) {
+            std::wstring em = EmojiFromCodepoint(cp);
+            if (seen.find(em) != seen.end()) continue;
+            if (!query.empty()) {
+                wchar_t hex[16]{};
+                swprintf_s(hex, L"u+%04x", cp);
+                bool hit = std::wstring(hex).find(query) != std::wstring::npos;
+                if (!hit) {
+                    swprintf_s(hex, L"%04x", cp);
+                    hit = std::wstring(hex).find(query) != std::wstring::npos;
+                }
+                if (!hit) continue;
+            }
+            t_emojiPicker.matches.push_back(em);
+        }
+    } else {
+        for (const auto& e : kIconLibrary) {
+            if (!query.empty() && std::wstring(e.keywords).find(query) == std::wstring::npos) continue;
+            std::wstring value = L"icon:";
+            value += e.glyph;
+            t_emojiPicker.matches.push_back(value);
+        }
+    }
+
+    if (t_emojiPicker.matches.empty()) {
+        muxc::TextBlock none;
+        none.Text(L"No matches");
+        none.FontSize(13);
+        none.Foreground(BrushRes(L"TextFillColorSecondaryBrush",
+                                 winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
+        none.Margin(mux::Thickness{4, 12, 0, 0});
+        grid.Children().Append(none);
+        return;
+    }
+    AppendEmojiPickerChunk();
+}
+
+
+static void UpdateEmojiPickerTabs() {
+    auto accent = BrushRes(L"AccentFillColorDefaultBrush", winrt::Windows::UI::Color{255, 0x4C, 0xC2, 0xFF});
+    auto clear = muxm::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0});
+    const bool icon = t_emojiPicker.iconTab;
+    try {
+        if (t_emojiPicker.tabEmojiBar) t_emojiPicker.tabEmojiBar.Background(icon ? clear : accent);
+        if (t_emojiPicker.tabIconBar) t_emojiPicker.tabIconBar.Background(icon ? accent : clear);
+        if (t_emojiPicker.tabEmojiLabel) {
+            t_emojiPicker.tabEmojiLabel.FontWeight(
+                winrt::Windows::UI::Text::FontWeight{static_cast<uint16_t>(icon ? 400 : 600)});
+        }
+        if (t_emojiPicker.tabIconLabel) {
+            t_emojiPicker.tabIconLabel.FontWeight(
+                winrt::Windows::UI::Text::FontWeight{static_cast<uint16_t>(icon ? 600 : 400)});
+        }
+        if (t_emojiPicker.search) {
+            t_emojiPicker.search.PlaceholderText(icon ? L"Search icons" : L"Search emoji");
+        }
+    } catch (...) {}
+}
+
+static void EnsureEmojiPickerPopup(bool light) {
+    if (t_emojiPicker.popup) return;
+    t_emojiPicker.popupLight = light;
+
+    // Opaque solid card: theme brushes for cards can be translucent/acrylic,
+    // which made the picker see-through to the settings page behind it.
+    muxc::Border card;
+    card.Width(336);
+    card.Padding(mux::Thickness{14, 12, 14, 12});
+    card.CornerRadius(mux::CornerRadius{10, 10, 10, 10});
+    // Mica-style acrylic blur like Dia's menus/cards (opaque fallback color
+    // underneath so it never goes fully transparent).
+    {
+        auto acrylic = muxm::AcrylicBrush();
+        acrylic.TintColor(light ? winrt::Windows::UI::Color{255, 243, 243, 243}
+                                : winrt::Windows::UI::Color{255, 38, 38, 42});
+        acrylic.TintOpacity(0.50);
+        acrylic.FallbackColor(light ? winrt::Windows::UI::Color{255, 248, 248, 248}
+                                    : winrt::Windows::UI::Color{255, 34, 34, 38});
+        card.Background(acrylic);
+    }
+    card.BorderBrush(muxm::SolidColorBrush(light ? winrt::Windows::UI::Color{255, 214, 214, 214}
+                                                 : winrt::Windows::UI::Color{255, 66, 66, 72}));
+    card.BorderThickness(mux::Thickness{1, 1, 1, 1});
+    try { card.Shadow(muxm::ThemeShadow()); } catch (...) {}
+
+    muxc::StackPanel root;
+    root.Spacing(10);
+    card.Child(root);
+
+    // Tabs row: Emoji | Icon ........ clear (trash)
+    muxc::StackPanel tabs;
+    tabs.Orientation(muxc::Orientation::Horizontal);
+    tabs.Spacing(18);
+
+    auto makeTab = [](const wchar_t* text, bool iconTab, muxc::TextBlock& labelOut,
+                      muxc::Border& barOut) {
+        muxc::StackPanel wrap;
+        wrap.Spacing(3);
+        muxc::Button btn;
+        btn.Background(muxm::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0}));
+        btn.BorderThickness(mux::Thickness{0, 0, 0, 0});
+        btn.Padding(mux::Thickness{2, 2, 2, 2});
+        muxc::TextBlock lbl;
+        lbl.Text(text);
+        lbl.FontSize(15);
+        labelOut = lbl;
+        btn.Content(lbl);
+        btn.Click([iconTab](auto&&, auto&&) {
+            t_emojiPicker.iconTab = iconTab;
+            UpdateEmojiPickerTabs();
+            RebuildEmojiPickerGrid();
+        });
+        wrap.Children().Append(btn);
+        muxc::Border bar;
+        bar.Height(2.5);
+        bar.CornerRadius(mux::CornerRadius{1, 1, 1, 1});
+        barOut = bar;
+        wrap.Children().Append(bar);
+        return wrap;
+    };
+
+    muxc::TextBlock emojiLbl{nullptr}, iconLbl{nullptr};
+    muxc::Border emojiBar{nullptr}, iconBar{nullptr};
+    tabs.Children().Append(makeTab(L"Emoji", false, emojiLbl, emojiBar));
+    tabs.Children().Append(makeTab(L"Icon", true, iconLbl, iconBar));
+    t_emojiPicker.tabEmojiLabel = emojiLbl;
+    t_emojiPicker.tabIconLabel = iconLbl;
+    t_emojiPicker.tabEmojiBar = emojiBar;
+    t_emojiPicker.tabIconBar = iconBar;
+
+    muxc::Grid spacer;
+    spacer.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
+    tabs.Children().Append(spacer);
+
+    muxc::Button clearBtn;
+    muxc::FontIcon trash;
+    trash.Glyph(L"\uE74D");
+    trash.FontFamily(muxm::FontFamily(L"Segoe Fluent Icons, Segoe MDL2 Assets"));
+    trash.FontSize(14);
+    clearBtn.Content(trash);
+    clearBtn.Width(32);
+    clearBtn.Height(32);
+    clearBtn.Padding(mux::Thickness{0, 0, 0, 0});
+    clearBtn.CornerRadius(mux::CornerRadius{6, 6, 6, 6});
+    clearBtn.Background(muxm::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0}));
+    clearBtn.BorderThickness(mux::Thickness{0, 0, 0, 0});
+    muxa::AutomationProperties::SetName(clearBtn, L"None");
+    clearBtn.Click([](auto&&, auto&&) {
+        SaveProfileEmoji(t_emojiPicker.profileName, L"");
+        UpdateProfileEmoji();
+        RefreshEmojiPreview();
+        if (t_emojiPicker.popup) t_emojiPicker.popup.IsOpen(false);
+    });
+    tabs.Children().Append(clearBtn);
+    root.Children().Append(tabs);
+
+    muxc::TextBox search;
+    search.PlaceholderText(L"Search emoji");
+    search.TextChanged([](auto&&, auto&&) {
+        if (!t_emojiPicker.suppressSearch) RebuildEmojiPickerGrid();
+    });
+    t_emojiPicker.search = search;
+    root.Children().Append(search);
+
+    muxc::StackPanel grid;
+    grid.Spacing(2);
+    t_emojiPicker.grid = grid;
+    muxc::ScrollViewer scroll;
+    scroll.Height(262);
+    scroll.VerticalScrollBarVisibility(muxc::ScrollBarVisibility::Auto);
+    scroll.HorizontalScrollBarVisibility(muxc::ScrollBarVisibility::Disabled);
+    scroll.Content(grid);
+    t_emojiPicker.scroll = winrt::make_weak(scroll);
+    scroll.ViewChanged([](auto&& sender, auto&&) {
+        try {
+            auto sv = sender.try_as<muxc::ScrollViewer>();
+            if (sv && sv.ExtentHeight() - (sv.VerticalOffset() + sv.ViewportHeight()) < 120.0) {
+                AppendEmojiPickerChunk();
+            }
+        } catch (...) {}
+    });
+    root.Children().Append(scroll);
+
+    muxc::Primitives::Popup popup;
+    popup.ShouldConstrainToRootBounds(false);
+    popup.IsLightDismissEnabled(true);
+    popup.Child(card);
+    t_emojiPicker.popup = popup;
+}
+
+static void OpenEmojiPickerAt(const mux::XamlRoot& xr, double x, double yBelow, bool light,
+                              const std::wstring& profileName) {
+    if (!xr) return;
+
+    if (t_emojiPicker.popup && t_emojiPicker.popupLight != light) {
+        // Card colors are build-time opaque solids; rebuild on theme flip.
+        t_emojiPicker.popup.IsOpen(false);
+        t_emojiPicker.popup = muxc::Primitives::Popup{nullptr};
+        t_emojiPicker.grid = muxc::StackPanel{nullptr};
+        t_emojiPicker.search = muxc::TextBox{nullptr};
+        t_emojiPicker.tabEmojiBar = muxc::Border{nullptr};
+        t_emojiPicker.tabIconBar = muxc::Border{nullptr};
+        t_emojiPicker.tabEmojiLabel = muxc::TextBlock{nullptr};
+        t_emojiPicker.tabIconLabel = muxc::TextBlock{nullptr};
+        t_emojiPicker.scroll = winrt::weak_ref<muxc::ScrollViewer>{nullptr};
+    }
+    EnsureEmojiPickerPopup(light);
+    t_emojiPicker.profileName = profileName;
+    t_emojiPicker.iconTab = false;
+    UpdateEmojiPickerTabs();
+
+    auto& p = t_emojiPicker.popup;
+    if (p.XamlRoot() != xr) p.IsOpen(false), p.XamlRoot(xr);
+    try {
+        double rootW = xr.Size().Width, rootH = xr.Size().Height;
+        double cx = x, cy = yBelow;
+        if (rootW > 0) cx = std::clamp(cx, 0.0, (std::max)(0.0, rootW - 350.0));
+        if (rootH > 0 && cy + 400.0 > rootH) cy = (std::max)(0.0, cy - 430.0);
+        p.HorizontalOffset(cx);
+        p.VerticalOffset(cy);
+    } catch (...) {}
+    t_emojiPicker.suppressSearch = true;
+    if (auto search = t_emojiPicker.search) {
+        try { search.Text(L""); } catch (...) {}
+    }
+    t_emojiPicker.suppressSearch = false;
+    RebuildEmojiPickerGrid();
+    p.IsOpen(true);
+}
+
+static void OpenEmojiPicker(const mux::FrameworkElement& anchor, const std::wstring& profileName) {
+    if (!anchor) return;
+    mux::XamlRoot xr{nullptr};
+    try { xr = anchor.XamlRoot(); } catch (...) {}
+    if (!xr) return;
+    bool light = true;
+    double x = 0.0, y = 0.0;
+    try {
+        light = (anchor.ActualTheme() == mux::ElementTheme::Light);
+        auto origin = anchor.TransformToVisual(nullptr).TransformPoint({0, 0});
+        x = origin.X;
+        y = origin.Y + anchor.ActualHeight() + 6.0;
+    } catch (...) {}
+    OpenEmojiPickerAt(xr, x, y, light, profileName);
+}
+
 static muxc::StackPanel BuildProfileEmojiPicker(const std::wstring& profileName, muxc::TextBlock const& colorLabel) {
+    (void)profileName;
     muxc::StackPanel root;
     root.Name(L"diatweaksProfileEmojiRow");
     root.Padding(mux::Thickness{12, 10, 12, 10});
-    root.Spacing(8);
 
-    double labelWidth = (colorLabel && colorLabel.ActualWidth() > 0) ? colorLabel.ActualWidth() : 60.0;
-
-    muxc::StackPanel labelRow;
-    labelRow.Orientation(muxc::Orientation::Horizontal);
-    labelRow.Spacing(12);
-
+    // Single opener text (Dia-style): clicking opens the Emoji|Icon picker.
+    // No preview thumbnail and no custom-entry field in the row itself.
+    muxc::Button openBtn;
+    openBtn.Background(muxm::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0}));
+    openBtn.BorderThickness(mux::Thickness{0, 0, 0, 0});
+    openBtn.Padding(mux::Thickness{0, 2, 0, 2});
+    openBtn.HorizontalAlignment(mux::HorizontalAlignment::Left);
     muxc::TextBlock lbl;
-    lbl.Text(L"Emoji");
+    lbl.Text(L"Change Profile Icon");
     lbl.FontSize(colorLabel ? colorLabel.FontSize() : 14);
     lbl.FontWeight(colorLabel ? colorLabel.FontWeight() : winrt::Windows::UI::Text::FontWeight{500});
-    lbl.VerticalAlignment(mux::VerticalAlignment::Center);
-    lbl.Width(labelWidth);
     if (colorLabel && colorLabel.Foreground()) lbl.Foreground(colorLabel.Foreground());
-    labelRow.Children().Append(lbl);
-
-    std::wstring currentEmoji = GetProfileEmoji(profileName);
-
-    muxc::TextBox tb;
-    tb.Text(currentEmoji);
-    tb.Width(52);
-    tb.FontSize(15);
-    tb.FontFamily(muxm::FontFamily(L"Segoe UI Emoji"));
-    tb.HorizontalContentAlignment(mux::HorizontalAlignment::Center);
-    tb.CornerRadius(mux::CornerRadius{6, 6, 6, 6});
-
-    muxc::StackPanel pills;
-    pills.Orientation(muxc::Orientation::Horizontal);
-    pills.Spacing(6);
-    pills.VerticalAlignment(mux::VerticalAlignment::Center);
-
-    // "None" button
-    muxc::Button noneBtn;
-    noneBtn.Content(winrt::box_value(L"None"));
-    noneBtn.FontSize(12);
-    noneBtn.Padding(mux::Thickness{8, 4, 8, 4});
-    noneBtn.CornerRadius(mux::CornerRadius{6, 6, 6, 6});
-    noneBtn.Click([tb, rootWeak = winrt::make_weak(root)](auto&&, auto&&) {
-        tb.Text(L"");
+    openBtn.Content(lbl);
+    openBtn.Click([rootWeak = winrt::make_weak(root), openWeak = winrt::make_weak(openBtn)](
+                      auto&&, auto&&) {
         std::wstring pName = L"Personal";
         if (auto r = rootWeak.get()) {
             pName = winrt::unbox_value_or<winrt::hstring>(r.Tag(), L"Personal").c_str();
         }
-        SaveProfileEmoji(pName, L"");
-        UpdateProfileEmoji();
-    });
-    pills.Children().Append(noneBtn);
-
-    const wchar_t* presets[] = { L"🦊", L"🚀", L"💻", L"☕", L"🎨", L"🌟", L"🐱", L"🌸", L"💜", L"🔥" };
-    for (const wchar_t* em : presets) {
-        muxc::Button btn;
-        btn.Content(winrt::box_value(em));
-        btn.FontSize(14);
-        btn.FontFamily(muxm::FontFamily(L"Segoe UI Emoji"));
-        btn.Padding(mux::Thickness{7, 4, 7, 4});
-        btn.CornerRadius(mux::CornerRadius{6, 6, 6, 6});
-        btn.Click([em, tb, rootWeak = winrt::make_weak(root)](auto&&, auto&&) {
-            tb.Text(em);
-            std::wstring pName = L"Personal";
-            if (auto r = rootWeak.get()) {
-                pName = winrt::unbox_value_or<winrt::hstring>(r.Tag(), L"Personal").c_str();
-            }
-            SaveProfileEmoji(pName, em);
-            UpdateProfileEmoji();
-        });
-        pills.Children().Append(btn);
-    }
-    labelRow.Children().Append(pills);
-    root.Children().Append(labelRow);
-
-    muxc::StackPanel customRow;
-    customRow.Orientation(muxc::Orientation::Horizontal);
-    customRow.Spacing(10);
-    double indent = labelWidth + 12.0;
-    customRow.Margin(mux::Thickness{indent, 0, 0, 0});
-
-    muxc::TextBlock customLbl;
-    customLbl.Text(L"Custom emoji:");
-    customLbl.FontSize(12);
-    customLbl.VerticalAlignment(mux::VerticalAlignment::Center);
-    customLbl.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
-    customRow.Children().Append(customLbl);
-    customRow.Children().Append(tb);
-
-    tb.TextChanged([rootWeak = winrt::make_weak(root)](auto&& sender, auto&&) {
-        if (auto box = sender.try_as<muxc::TextBox>()) {
-            std::wstring pName = L"Personal";
-            if (auto r = rootWeak.get()) {
-                pName = winrt::unbox_value_or<winrt::hstring>(r.Tag(), L"Personal").c_str();
-            }
-            std::wstring txt(box.Text());
-            SaveProfileEmoji(pName, txt);
-            UpdateProfileEmoji();
+        t_emojiPicker.previewBtn = winrt::weak_ref<muxc::Button>{nullptr};
+        t_emojiPicker.customBox = winrt::weak_ref<muxc::TextBox>{nullptr};
+        if (auto btn = openWeak.get()) {
+            OpenEmojiPicker(btn, pName);
         }
     });
-
-    root.Children().Append(customRow);
+    root.Children().Append(openBtn);
     return root;
+}
+
+static void RefreshProfileAdvancedColorsRow(mux::FrameworkElement const& row, const std::wstring& profileName) {
+    if (!row) return;
+    bool active = false, hasColor = false;
+    int mode = 0;
+    winrt::Windows::UI::Color preview{};
+    AdvancedColors::GetProfileSummary(profileName, active, hasColor, mode, preview);
+
+    auto swatchObj = FindVisual(row, [](const mux::DependencyObject& d) {
+        if (auto fe = d.try_as<mux::FrameworkElement>()) return fe.Name() == L"diatweaksAdvColorDot";
+        return false;
+    });
+    if (auto dot = swatchObj.try_as<muxc::Border>()) {
+        if (active && hasColor) {
+            dot.Background(muxm::SolidColorBrush(preview));
+            dot.BorderThickness(mux::Thickness{1.5, 1.5, 1.5, 1.5});
+            dot.BorderBrush(muxm::SolidColorBrush(winrt::Windows::UI::Color{180, 0xFF, 0xFF, 0xFF}));
+        } else {
+            dot.Background(muxm::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0}));
+            dot.BorderThickness(mux::Thickness{1.5, 1.5, 1.5, 1.5});
+            dot.BorderBrush(BrushRes(L"ControlStrokeColorDefaultBrush", winrt::Windows::UI::Color{120, 0x99, 0x99, 0x99}));
+        }
+    }
+
+    auto statusObj = FindVisual(row, [](const mux::DependencyObject& d) {
+        if (auto fe = d.try_as<mux::FrameworkElement>()) return fe.Name() == L"diatweaksAdvColorStatus";
+        return false;
+    });
+    if (auto tb = statusObj.try_as<muxc::TextBlock>()) {
+        std::wstring text = L"Default";
+        if (active) {
+            std::wstring modeStr = (mode == 1) ? L"Light" : ((mode == 2) ? L"Dark" : L"Auto");
+            text = hasColor ? (modeStr + L" \x2022 Custom color") : (modeStr + L" mode");
+        }
+        tb.Text(text);
+    }
+
+    auto resetObj = FindVisual(row, [](const mux::DependencyObject& d) {
+        if (auto fe = d.try_as<mux::FrameworkElement>()) return fe.Name() == L"diatweaksAdvColorReset";
+        return false;
+    });
+    if (auto rb = resetObj.try_as<muxc::Button>()) {
+        rb.Visibility(active ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+    }
+}
+
+static muxc::Grid BuildProfileAdvancedColorsRow(const std::wstring& profileName, muxc::TextBlock const& colorLabel) {
+    muxc::Grid row;
+    row.Name(L"diatweaksAdvancedColorsRow");
+    row.Padding(mux::Thickness{12, 10, 12, 10});
+    row.ColumnSpacing(12);
+
+    double labelWidth = (colorLabel && colorLabel.ActualWidth() > 0) ? colorLabel.ActualWidth() : 60.0;
+
+    muxc::ColumnDefinition c0, c1, c2;
+    c0.Width(mux::GridLengthHelper::Auto());
+    c1.Width(mux::GridLength{1, mux::GridUnitType::Star});
+    c2.Width(mux::GridLengthHelper::Auto());
+    row.ColumnDefinitions().Append(c0);
+    row.ColumnDefinitions().Append(c1);
+    row.ColumnDefinitions().Append(c2);
+
+    muxc::TextBlock lbl;
+    lbl.Text(L"Advanced Colors");
+    lbl.FontSize(colorLabel ? colorLabel.FontSize() : 14);
+    lbl.FontWeight(colorLabel ? colorLabel.FontWeight() : winrt::Windows::UI::Text::FontWeight{500});
+    lbl.VerticalAlignment(mux::VerticalAlignment::Center);
+    lbl.MinWidth(labelWidth);
+    if (colorLabel && colorLabel.Foreground()) lbl.Foreground(colorLabel.Foreground());
+    muxc::Grid::SetColumn(lbl, 0);
+    row.Children().Append(lbl);
+
+    muxc::StackPanel statusPanel;
+    statusPanel.Orientation(muxc::Orientation::Horizontal);
+    statusPanel.Spacing(8);
+    statusPanel.VerticalAlignment(mux::VerticalAlignment::Center);
+
+    muxc::Border dot;
+    dot.Name(L"diatweaksAdvColorDot");
+    dot.Width(18);
+    dot.Height(18);
+    dot.CornerRadius(mux::CornerRadius{9, 9, 9, 9});
+    dot.VerticalAlignment(mux::VerticalAlignment::Center);
+
+    muxc::TextBlock statusText;
+    statusText.Name(L"diatweaksAdvColorStatus");
+    statusText.FontSize(12);
+    statusText.VerticalAlignment(mux::VerticalAlignment::Center);
+    statusText.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
+
+    statusPanel.Children().Append(dot);
+    statusPanel.Children().Append(statusText);
+    muxc::Grid::SetColumn(statusPanel, 1);
+    row.Children().Append(statusPanel);
+
+    muxc::StackPanel actions;
+    actions.Orientation(muxc::Orientation::Horizontal);
+    actions.Spacing(8);
+    actions.VerticalAlignment(mux::VerticalAlignment::Center);
+
+    muxc::Button resetBtn;
+    resetBtn.Name(L"diatweaksAdvColorReset");
+    resetBtn.Content(winrt::box_value(L"Reset"));
+    resetBtn.FontSize(12);
+    resetBtn.Padding(mux::Thickness{10, 5, 10, 5});
+    resetBtn.CornerRadius(mux::CornerRadius{6, 6, 6, 6});
+    resetBtn.Click([rowWeak = winrt::make_weak(row)](auto&&, auto&&) {
+        std::wstring pName = L"Personal";
+        if (auto r = rowWeak.get()) {
+            pName = winrt::unbox_value_or<winrt::hstring>(r.Tag(), L"Personal").c_str();
+        }
+        AdvancedColors::ResetProfile(pName);
+    });
+
+    muxc::Button editBtn;
+    editBtn.Content(winrt::box_value(L"Customize..."));
+    editBtn.FontSize(12);
+    editBtn.Padding(mux::Thickness{12, 5, 12, 5});
+    editBtn.CornerRadius(mux::CornerRadius{6, 6, 6, 6});
+    editBtn.Click([btnWeak = winrt::make_weak(editBtn), rowWeak = winrt::make_weak(row)](auto&&, auto&&) {
+        auto btn = btnWeak.get();
+        if (!btn) return;
+        std::wstring pName = L"Personal";
+        if (auto r = rowWeak.get()) {
+            pName = winrt::unbox_value_or<winrt::hstring>(r.Tag(), L"Personal").c_str();
+        }
+        AdvancedColors::OpenForProfile(btn, pName);
+    });
+
+    actions.Children().Append(resetBtn);
+    actions.Children().Append(editBtn);
+    muxc::Grid::SetColumn(actions, 2);
+    row.Children().Append(actions);
+
+    row.Tag(winrt::box_value(winrt::hstring(profileName)));
+    RefreshProfileAdvancedColorsRow(row, profileName);
+    return row;
+}
+
+static void InsertRowIntoProfileCard(muxc::Panel const& cardPanel,
+                                     mux::FrameworkElement const& afterChild,
+                                     muxc::Border const& sepLine,
+                                     mux::FrameworkElement const& newRow) {
+    if (auto grid = cardPanel.try_as<muxc::Grid>()) {
+        if (grid.RowDefinitions().Size() == 0) {
+            for (uint32_t i = 0; i < grid.Children().Size(); i++) {
+                muxc::RowDefinition rd;
+                rd.Height(mux::GridLength{1, mux::GridUnitType::Auto});
+                grid.RowDefinitions().Append(rd);
+                if (auto fe = grid.Children().GetAt(i).try_as<mux::FrameworkElement>()) {
+                    muxc::Grid::SetRow(fe, (int)i);
+                }
+            }
+        }
+
+        int afterIdx = muxc::Grid::GetRow(afterChild);
+        muxc::RowDefinition rdSep;
+        rdSep.Height(mux::GridLength{1, mux::GridUnitType::Pixel});
+        grid.RowDefinitions().InsertAt(afterIdx + 1, rdSep);
+
+        muxc::RowDefinition rdNew;
+        rdNew.Height(mux::GridLength{1, mux::GridUnitType::Auto});
+        grid.RowDefinitions().InsertAt(afterIdx + 2, rdNew);
+
+        for (auto const& c : grid.Children()) {
+            if (auto fe = c.try_as<mux::FrameworkElement>()) {
+                if (fe != sepLine && fe != newRow) {
+                    int r = muxc::Grid::GetRow(fe);
+                    if (r > afterIdx) muxc::Grid::SetRow(fe, r + 2);
+                }
+            }
+        }
+        muxc::Grid::SetRow(sepLine, afterIdx + 1);
+        muxc::Grid::SetColumn(sepLine, 0);
+        muxc::Grid::SetColumnSpan(sepLine, 99);
+
+        muxc::Grid::SetRow(newRow, afterIdx + 2);
+        muxc::Grid::SetColumn(newRow, 0);
+        muxc::Grid::SetColumnSpan(newRow, 99);
+
+        grid.Children().Append(sepLine);
+        grid.Children().Append(newRow);
+    } else {
+        uint32_t afterIdx = 0;
+        if (cardPanel.Children().IndexOf(afterChild, afterIdx)) {
+            cardPanel.Children().InsertAt(afterIdx + 1, sepLine);
+            cardPanel.Children().InsertAt(afterIdx + 2, newRow);
+        } else {
+            cardPanel.Children().Append(sepLine);
+            cardPanel.Children().Append(newRow);
+        }
+    }
+}
+
+static void CheckTabsSettingsPage(muxc::NavigationView const& nav) {
+    if (!nav) return;
+    auto content = nav.Content().try_as<mux::FrameworkElement>();
+    if (!content) return;
+
+    muxc::TextBlock winAppearLabel{nullptr};
+    muxc::TextBlock showColorLabel{nullptr};
+    muxc::ComboBox existingCombo{nullptr};
+    bool hasCard = false;
+
+    FindVisual(content, [&](mux::DependencyObject const& d) {
+        if (auto fe = d.try_as<mux::FrameworkElement>()) {
+            auto n = fe.Name();
+            if (n == L"diatweaksThemeModeCard") hasCard = true;
+            else if (n == L"diatweaksThemeModeCombo") existingCombo = fe.try_as<muxc::ComboBox>();
+        }
+        if (auto tb = d.try_as<muxc::TextBlock>()) {
+            std::wstring txt(tb.Text());
+            if (!winAppearLabel && txt == L"Window appearance") winAppearLabel = tb;
+            else if (!showColorLabel && txt == L"Show color in the tab bar") showColorLabel = tb;
+        }
+        return false;
+    });
+
+    if (!winAppearLabel || !showColorLabel) return;
+
+    if (hasCard) {
+        if (existingCombo) {
+            t_tabsThemeBox = winrt::make_weak(existingCombo);
+            int wantIdx = (g_cfg.themeMode == L"light") ? 1 : (g_cfg.themeMode == L"dark") ? 2 : 0;
+            if (existingCombo.SelectedIndex() != wantIdx) {
+                t_syncing = true;
+                existingCombo.SelectedIndex(wantIdx);
+                t_syncing = false;
+            }
+        }
+        return;
+    }
+
+    auto hasDescendant = [](mux::DependencyObject const& root, mux::DependencyObject const& target) -> bool {
+        if (!root || !target) return false;
+        bool found = false;
+        FindVisual(root, [&](mux::DependencyObject const& d) {
+            if (d == target) { found = true; return true; }
+            return false;
+        });
+        return found;
+    };
+
+    // Locate the rounded Border card wrapping "Show color in the tab bar"
+    // and the parent Panel where we can insert our sibling card right below it
+    // without reparenting any of Dia's live elements.
+    muxc::Border showColorCard{nullptr};
+    muxc::Panel sectionPanel{nullptr};
+    mux::FrameworkElement insertAfterEl{nullptr};
+
+    for (mux::DependencyObject curr = showColorLabel; curr; ) {
+        auto parent = muxm::VisualTreeHelper::GetParent(curr);
+        if (!parent) break;
+
+        if (!showColorCard) {
+            if (auto b = parent.try_as<muxc::Border>()) {
+                if (b.BorderThickness().Left > 0 || b.Background() != nullptr) {
+                    showColorCard = b;
+                }
+            }
+        }
+
+        if (auto pnl = parent.try_as<muxc::Panel>()) {
+            if (hasDescendant(pnl, winAppearLabel)) {
+                sectionPanel = pnl;
+                for (uint32_t i = 0; i < pnl.Children().Size(); ++i) {
+                    if (auto ch = pnl.Children().GetAt(i).try_as<mux::FrameworkElement>()) {
+                        if (hasDescendant(ch, showColorLabel)) {
+                            insertAfterEl = ch;
+                            break;
+                        }
+                    }
+                }
+                break;
+            }
+        }
+        curr = parent;
+    }
+
+    if (!sectionPanel || !insertAfterEl) {
+        Log(L"Settings Tabs: couldn't find insertion panel under Window appearance");
+        return;
+    }
+
+    // Build a Windows 11 Settings style card with live {ThemeResource ...}
+    // brushes so it flips seamlessly with the browser's native Light/Dark theme.
+    const wchar_t* cardXaml =
+        L"<Border xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\""
+        L" Name=\"diatweaksThemeModeCard\""
+        L" MinHeight=\"56\""
+        L" Padding=\"16,12,16,12\""
+        L" CornerRadius=\"8\""
+        L" BorderThickness=\"1\""
+        L" Background=\"{ThemeResource CardBackgroundFillColorDefaultBrush}\""
+        L" BorderBrush=\"{ThemeResource CardStrokeColorDefaultBrush}\">"
+        L"  <Grid ColumnSpacing=\"14\">"
+        L"    <Grid.ColumnDefinitions>"
+        L"      <ColumnDefinition Width=\"Auto\"/>"
+        L"      <ColumnDefinition Width=\"*\"/>"
+        L"      <ColumnDefinition Width=\"Auto\"/>"
+        L"    </Grid.ColumnDefinitions>"
+        L"    <FontIcon Grid.Column=\"0\""
+        L"              Glyph=\"&#xE771;\""
+        L"              FontSize=\"16\""
+        L"              VerticalAlignment=\"Center\""
+        L"              Foreground=\"{ThemeResource TextFillColorPrimaryBrush}\"/>"
+        L"    <StackPanel Grid.Column=\"1\" VerticalAlignment=\"Center\" Spacing=\"2\">"
+        L"      <TextBlock Text=\"Choose your mode\""
+        L"                 FontSize=\"14\""
+        L"                 TextWrapping=\"Wrap\""
+        L"                 Foreground=\"{ThemeResource TextFillColorPrimaryBrush}\"/>"
+        L"      <TextBlock Text=\"Change the colors that appear in Dia\""
+        L"                 FontSize=\"12\""
+        L"                 TextWrapping=\"Wrap\""
+        L"                 Foreground=\"{ThemeResource TextFillColorSecondaryBrush}\"/>"
+        L"    </StackPanel>"
+        L"    <ComboBox Grid.Column=\"2\""
+        L"              Name=\"diatweaksThemeModeCombo\""
+        L"              MinWidth=\"128\""
+        L"              VerticalAlignment=\"Center\">"
+        L"      <ComboBoxItem Content=\"System\" Tag=\"system\"/>"
+        L"      <ComboBoxItem Content=\"Light\" Tag=\"light\"/>"
+        L"      <ComboBoxItem Content=\"Dark\" Tag=\"dark\"/>"
+        L"    </ComboBox>"
+        L"  </Grid>"
+        L"</Border>";
+
+    muxc::Border card{nullptr};
+    try {
+        card = muxk::XamlReader::Load(cardXaml).as<muxc::Border>();
+    } catch (winrt::hresult_error const& e) {
+        Log(L"Settings Tabs: XamlReader::Load failed (0x%08lx)", (unsigned long)e.code());
+        return;
+    }
+    if (!card) return;
+
+    if (showColorCard) {
+        card.CornerRadius(showColorCard.CornerRadius());
+        card.BorderThickness(showColorCard.BorderThickness());
+    }
+
+    // Match vertical gap cleanly: use a small top margin only when the parent
+    // StackPanel does not already apply Spacing between children.
+    double topGap = 4.0;
+    if (auto sp = sectionPanel.try_as<muxc::StackPanel>()) {
+        if (sp.Spacing() > 0.0) topGap = 0.0;
+    }
+    mux::Thickness refMargin = insertAfterEl.Margin();
+    card.Margin(mux::Thickness{refMargin.Left, topGap, refMargin.Right, refMargin.Bottom});
+
+    muxc::ComboBox combo{nullptr};
+    FindVisual(card, [&](mux::DependencyObject const& d) {
+        if (auto cb = d.try_as<muxc::ComboBox>()) { combo = cb; return true; }
+        return false;
+    });
+
+    if (combo) {
+        int wantIdx = (g_cfg.themeMode == L"light") ? 1 : (g_cfg.themeMode == L"dark") ? 2 : 0;
+        t_syncing = true;
+        combo.SelectedIndex(wantIdx);
+        t_syncing = false;
+        muxa::AutomationProperties::SetAutomationId(combo, L"patch_themeMode");
+        muxa::AutomationProperties::SetName(combo, L"Choose your mode");
+        combo.SelectionChanged([](winrt::Windows::Foundation::IInspectable const& s, auto&&) {
+            if (t_syncing) return;
+            auto ci = s.as<muxc::ComboBox>().SelectedItem().try_as<muxc::ComboBoxItem>();
+            if (!ci) return;
+            std::wstring val(winrt::unbox_value_or<winrt::hstring>(ci.Tag(), L"system"));
+            SetTweak(L"themeMode", val);
+        });
+        t_tabsThemeBox = winrt::make_weak(combo);
+    }
+
+    if (auto grid = sectionPanel.try_as<muxc::Grid>()) {
+        if (grid.RowDefinitions().Size() == 0) {
+            for (uint32_t i = 0; i < grid.Children().Size(); ++i) {
+                muxc::RowDefinition rd;
+                rd.Height(mux::GridLength{1, mux::GridUnitType::Auto});
+                grid.RowDefinitions().Append(rd);
+                if (auto fe = grid.Children().GetAt(i).try_as<mux::FrameworkElement>()) {
+                    muxc::Grid::SetRow(fe, static_cast<int>(i));
+                }
+            }
+        }
+        int afterIdx = muxc::Grid::GetRow(insertAfterEl);
+        muxc::RowDefinition rdNew;
+        rdNew.Height(mux::GridLength{1, mux::GridUnitType::Auto});
+        grid.RowDefinitions().InsertAt(afterIdx + 1, rdNew);
+        for (auto const& c : grid.Children()) {
+            if (auto fe = c.try_as<mux::FrameworkElement>()) {
+                int r = muxc::Grid::GetRow(fe);
+                if (r > afterIdx) muxc::Grid::SetRow(fe, r + 1);
+            }
+        }
+        muxc::Grid::SetRow(card, afterIdx + 1);
+        muxc::Grid::SetColumn(card, muxc::Grid::GetColumn(insertAfterEl));
+        muxc::Grid::SetColumnSpan(card, (std::max)(1, muxc::Grid::GetColumnSpan(insertAfterEl)));
+        grid.Children().Append(card);
+    } else {
+        uint32_t afterIdx = 0;
+        if (sectionPanel.Children().IndexOf(insertAfterEl, afterIdx)) {
+            sectionPanel.Children().InsertAt(afterIdx + 1, card);
+        } else {
+            sectionPanel.Children().Append(card);
+        }
+    }
+    Log(L"Settings Tabs: added Choose your mode card under Window appearance (mode=%s)",
+        g_cfg.themeMode.c_str());
 }
 
 static void CheckProfileSettingsPage(muxc::NavigationView const& nav) {
@@ -6881,12 +9352,47 @@ static void CheckProfileSettingsPage(muxc::NavigationView const& nav) {
 
     if (!cardPanel || !colorRowChild) return;
 
-    // Clean up any stray/misplaced emoji rows in content outside cardPanel
+    // Hook native ColorSwatchStack in Profile Settings so clicking a Dia swatch resets custom color.
+    if (auto swatchStackObj = FindVisual(colorRowChild, [](const mux::DependencyObject& d) {
+            if (auto fe = d.try_as<mux::FrameworkElement>()) return fe.Name() == L"ColorSwatchStack";
+            return false;
+        })) {
+        if (auto ss = swatchStackObj.try_as<mux::FrameworkElement>(); ss && !ss.Tag()) {
+            ss.Tag(winrt::box_value(L"dtSwatchHooked"));
+            ss.AddHandler(
+                mux::UIElement::PointerReleasedEvent(),
+                winrt::box_value(mux::Input::PointerEventHandler([navWeak = winrt::make_weak(nav)](auto&&, auto&&) {
+                    if (auto n = navWeak.get()) {
+                        if (auto cnt = n.Content().try_as<mux::FrameworkElement>()) {
+                            std::wstring pName;
+                            FindVisual(cnt, [&pName](mux::DependencyObject const& d) {
+                                if (auto tb = d.try_as<muxc::TextBlock>()) {
+                                    std::wstring txt(tb.Text());
+                                    if (txt.rfind(L"Profiles > ", 0) == 0) {
+                                        pName = txt.substr(11);
+                                        while (!pName.empty() && iswspace(pName.front())) pName.erase(pName.begin());
+                                        while (!pName.empty() && iswspace(pName.back())) pName.pop_back();
+                                        return true;
+                                    }
+                                }
+                                return false;
+                            });
+                            if (!pName.empty()) AdvancedColors::ResetProfileColorOnly(pName);
+                        }
+                    }
+                })),
+                true);
+        }
+    }
+
+    // Clean up any stray/misplaced injected rows in content outside cardPanel
     FindVisual(content, [&cardPanel](mux::DependencyObject const& d) {
         if (auto pnl = d.try_as<muxc::Panel>(); pnl && pnl != cardPanel) {
             for (int i = (int)pnl.Children().Size() - 1; i >= 0; i--) {
                 if (auto fe = pnl.Children().GetAt(i).try_as<mux::FrameworkElement>()) {
-                    if (fe.Name() == L"diatweaksProfileEmojiRow" || fe.Name() == L"diatweaksProfileEmojiSep") {
+                    auto n = fe.Name();
+                    if (n == L"diatweaksProfileEmojiRow" || n == L"diatweaksProfileEmojiSep" ||
+                        n == L"diatweaksAdvancedColorsRow" || n == L"diatweaksAdvancedColorsSep") {
                         pnl.Children().RemoveAt(i);
                     }
                 }
@@ -6894,30 +9400,6 @@ static void CheckProfileSettingsPage(muxc::NavigationView const& nav) {
         }
         return false;
     });
-
-    mux::FrameworkElement existingRow{nullptr};
-    for (auto const& c : cardPanel.Children()) {
-        if (auto fe = c.try_as<mux::FrameworkElement>(); fe && fe.Name() == L"diatweaksProfileEmojiRow") {
-            existingRow = fe;
-            break;
-        }
-    }
-
-    if (existingRow) {
-        std::wstring tag(winrt::unbox_value_or<winrt::hstring>(existingRow.Tag(), L""));
-        if (tag != profileName) {
-            existingRow.Tag(winrt::box_value(winrt::hstring(profileName)));
-            std::wstring curEmoji = GetProfileEmoji(profileName);
-            auto tbObj = FindVisual(existingRow, [](const mux::DependencyObject& d) { return d.try_as<muxc::TextBox>() != nullptr; });
-            if (auto tb = tbObj.try_as<muxc::TextBox>()) {
-                tb.Text(curEmoji);
-            }
-        }
-        return;
-    }
-
-    auto emojiRow = BuildProfileEmojiPicker(profileName, colorLabel);
-    emojiRow.Tag(winrt::box_value(winrt::hstring(profileName)));
 
     muxm::Brush sepBrush{nullptr};
     for (auto const& c : cardPanel.Children()) {
@@ -6930,61 +9412,84 @@ static void CheckProfileSettingsPage(muxc::NavigationView const& nav) {
         sepBrush = BrushRes(L"CardStrokeColorDefaultBrush", winrt::Windows::UI::Color{255, 60, 60, 60});
     }
 
+    // 1. Advanced Colors row (below Color row)
+    mux::FrameworkElement existingAdvRow{nullptr};
+    mux::FrameworkElement existingAdvSep{nullptr};
+    for (auto const& c : cardPanel.Children()) {
+        if (auto fe = c.try_as<mux::FrameworkElement>()) {
+            if (fe.Name() == L"diatweaksAdvancedColorsRow") existingAdvRow = fe;
+            else if (fe.Name() == L"diatweaksAdvancedColorsSep") existingAdvSep = fe;
+        }
+    }
+
+    if (AdvancedColors::Enabled()) {
+        if (existingAdvRow) {
+            std::wstring tag(winrt::unbox_value_or<winrt::hstring>(existingAdvRow.Tag(), L""));
+            if (tag != profileName) {
+                existingAdvRow.Tag(winrt::box_value(winrt::hstring(profileName)));
+            }
+            RefreshProfileAdvancedColorsRow(existingAdvRow, profileName);
+        } else {
+            auto advRow = BuildProfileAdvancedColorsRow(profileName, colorLabel);
+            muxc::Border advSep;
+            advSep.Name(L"diatweaksAdvancedColorsSep");
+            advSep.Height(1);
+            advSep.Background(sepBrush);
+            InsertRowIntoProfileCard(cardPanel, colorRowChild, advSep, advRow);
+            existingAdvRow = advRow;
+        }
+    } else if (existingAdvRow || existingAdvSep) {
+        for (int i = (int)cardPanel.Children().Size() - 1; i >= 0; i--) {
+            if (auto fe = cardPanel.Children().GetAt(i).try_as<mux::FrameworkElement>()) {
+                if (fe == existingAdvRow || fe == existingAdvSep) {
+                    cardPanel.Children().RemoveAt(i);
+                }
+            }
+        }
+        existingAdvRow = nullptr;
+    }
+
+    // 2. Emoji row (below Advanced Colors if present, else below Color)
+    mux::FrameworkElement existingEmojiRow{nullptr};
+    for (auto const& c : cardPanel.Children()) {
+        if (auto fe = c.try_as<mux::FrameworkElement>(); fe && fe.Name() == L"diatweaksProfileEmojiRow") {
+            existingEmojiRow = fe;
+            break;
+        }
+    }
+
+    if (existingEmojiRow) {
+        std::wstring tag(winrt::unbox_value_or<winrt::hstring>(existingEmojiRow.Tag(), L""));
+        if (tag != profileName) {
+            existingEmojiRow.Tag(winrt::box_value(winrt::hstring(profileName)));
+            std::wstring curEmoji = GetProfileEmoji(profileName);
+            auto tbObj = FindVisual(existingEmojiRow, [](const mux::DependencyObject& d) { return d.try_as<muxc::TextBox>() != nullptr; });
+            if (auto tb = tbObj.try_as<muxc::TextBox>()) {
+                tb.Text(curEmoji.rfind(L"icon:", 0) == 0 ? L"" : curEmoji);
+            }
+            auto pvObj = FindVisual(existingEmojiRow, [](const mux::DependencyObject& d) {
+                if (auto fe = d.try_as<mux::FrameworkElement>()) {
+                    return fe.Name() == L"diatweaksEmojiPreviewBtn";
+                }
+                return false;
+            });
+            if (auto pv = pvObj.try_as<muxc::Button>()) {
+                SetEmojiPreviewContent(pv, curEmoji);
+            }
+        }
+        return;
+    }
+
+    auto emojiRow = BuildProfileEmojiPicker(profileName, colorLabel);
+    emojiRow.Tag(winrt::box_value(winrt::hstring(profileName)));
+
     muxc::Border sepLine;
     sepLine.Name(L"diatweaksProfileEmojiSep");
     sepLine.Height(1);
     sepLine.Background(sepBrush);
 
-    if (auto grid = cardPanel.try_as<muxc::Grid>()) {
-        if (grid.RowDefinitions().Size() == 0) {
-            // Assign sequential row definitions to any existing children so they do not overlap at (0,0)
-            for (uint32_t i = 0; i < grid.Children().Size(); i++) {
-                muxc::RowDefinition rd;
-                rd.Height(mux::GridLength{1, mux::GridUnitType::Auto});
-                grid.RowDefinitions().Append(rd);
-                if (auto fe = grid.Children().GetAt(i).try_as<mux::FrameworkElement>()) {
-                    muxc::Grid::SetRow(fe, (int)i);
-                }
-            }
-        }
-
-        int colorRowIdx = muxc::Grid::GetRow(colorRowChild);
-        muxc::RowDefinition rdSep;
-        rdSep.Height(mux::GridLength{1, mux::GridUnitType::Pixel});
-        grid.RowDefinitions().InsertAt(colorRowIdx + 1, rdSep);
-
-        muxc::RowDefinition rdEmoji;
-        rdEmoji.Height(mux::GridLength{1, mux::GridUnitType::Auto});
-        grid.RowDefinitions().InsertAt(colorRowIdx + 2, rdEmoji);
-
-        for (auto const& c : grid.Children()) {
-            if (auto fe = c.try_as<mux::FrameworkElement>()) {
-                if (fe != sepLine && fe != emojiRow) {
-                    int r = muxc::Grid::GetRow(fe);
-                    if (r > colorRowIdx) muxc::Grid::SetRow(fe, r + 2);
-                }
-            }
-        }
-        muxc::Grid::SetRow(sepLine, colorRowIdx + 1);
-        muxc::Grid::SetColumn(sepLine, 0);
-        muxc::Grid::SetColumnSpan(sepLine, 99);
-
-        muxc::Grid::SetRow(emojiRow, colorRowIdx + 2);
-        muxc::Grid::SetColumn(emojiRow, 0);
-        muxc::Grid::SetColumnSpan(emojiRow, 99);
-
-        grid.Children().Append(sepLine);
-        grid.Children().Append(emojiRow);
-    } else {
-        uint32_t colorIdx = 0;
-        if (cardPanel.Children().IndexOf(colorRowChild, colorIdx)) {
-            cardPanel.Children().InsertAt(colorIdx + 1, sepLine);
-            cardPanel.Children().InsertAt(colorIdx + 2, emojiRow);
-        } else {
-            cardPanel.Children().Append(sepLine);
-            cardPanel.Children().Append(emojiRow);
-        }
-    }
+    mux::FrameworkElement emojiAnchor = existingAdvRow ? existingAdvRow : colorRowChild;
+    InsertRowIntoProfileCard(cardPanel, emojiAnchor, sepLine, emojiRow);
 }
 
 static mux::FrameworkElement BuildSection(const std::wstring& name, const std::vector<mux::FrameworkElement>& rows) {
@@ -7804,7 +10309,10 @@ static mux::FrameworkElement BuildPage(const NavHook& hook) {
     // 2. Window
     std::vector<mux::FrameworkElement> winRows;
     winRows.push_back(BuildRow({L"edgeToEdge", L"Edge-to-edge window", L"Remove the window frame border so the page meets the window edges.", L"\uE7F4"}));
+    winRows.push_back(BuildRow({L"edgeToEdgeMode", L"Edge-to-edge mode", L"Apply edge-to-edge always, or only when the window is maximized / fullscreen.", L"\uE7F4",
+        {{L"always", L"Always"}, {L"fullscreen", L"Fullscreen only"}}}));
     winRows.push_back(BuildRow({L"squareSidebarCorners", L"Square window corners", L"Square the window corners instead of the rounded corners Windows 11 draws.", L"\uE7F4"}));
+    winRows.push_back(BuildRow({L"zoomOnDoubleClick", L"Double-click top edge to maximize", L"Double-clicking the top edge of a Dia window toggles maximize and restore.", L"\uE740"}));
     winRows.push_back(BuildRow({L"windowMaterial", L"Window material", L"Apply Mica, Mica Alt, or Acrylic backdrop material behind the tabs and sidebar.", L"\uE790",
         {{L"default", L"Default"}, {L"mica", L"Mica"}, {L"acrylic", L"Acrylic"}, {L"micaalt", L"Mica Alt"}, {L"none", L"None"}}}));
     winRows.push_back(BuildMaterialOptionsRow());
@@ -7849,15 +10357,21 @@ static mux::FrameworkElement BuildPage(const NavHook& hook) {
     sbRows.push_back(BuildRow({L"arcPinnedTabs", L"Arc pinned tabs", L"On hover, show a minus to return a pinned tab to its page, or a close button when it is already there.", L"\uE718"}));
     sbRows.push_back(BuildRow({L"hideTabHoverCard", L"Hide tab hover card", L"Stops the preview card from popping up when hovering over open or pinned tabs.", L"\uE7C3"}));
     sbRows.push_back(BuildRow({L"profileEmoji", L"Profile emoji", L"Show an emoji in place of each space's dot in the space switcher. Choose them in Settings › Profiles.", L"\uE77F"}));
+    sbRows.push_back(BuildRow({L"advancedColors", L"Advanced theme selector", L"Adds \"Advanced Colors\" under Edit Profile \x203A Customize with a Light/Dark toggle, color wheel, intensity slider, and preset colors.", L"\uE790"}));
     stack.Children().Append(BuildSection(L"Sidebar & Tab Bar", sbRows));
 
     // 6. Page & Search
     std::vector<mux::FrameworkElement> pageRows;
+    pageRows.push_back(BuildRow({L"arcBoosts", L"Arc Boosts", L"Customize any website's colors, brightness/contrast/saturation, fonts, size, case, zap elements, and custom CSS/JS from the address bar.", L"\uE790"}));
     pageRows.push_back(BuildRow({L"peek", L"Peek link preview", L"Hold on a link or click with modifier to preview it in a card without leaving the tab.", L"\uE7A7"}));
     pageRows.push_back(BuildRow({L"peekTrigger", L"Peek trigger", L"How a Peek opens: Shift+click, hold on a link, Ctrl+Shift+click, or Alt+click.", L"\uE8B0",
         {{L"shift", L"Shift+click"}, {L"hold", L"Hold on a link"}, {L"ctrlShift", L"Ctrl+Shift+click"}, {L"alt", L"Alt+click"}}}));
     pageRows.push_back(BuildRow({L"peekAnimation", L"Peek animation", L"How the card flies in and out: Genie, Ease In/Out, or Zoom.", L"\uE7F4",
         {{L"genie", L"Genie"}, {L"easeInOut", L"Ease In/Out"}, {L"zoom", L"Zoom"}}}));
+    pageRows.push_back(BuildRow({L"peekExpand", L"Peek open as tab", L"How a Peek card becomes a tab: Blend, Dissolve, Move first, or Snap.", L"\uE740",
+        {{L"blend", L"Blend"}, {L"dissolve", L"Dissolve"}, {L"moveFirst", L"Move first"}, {L"snap", L"Snap"}}}));
+    pageRows.push_back(BuildRow({L"ctrlSpaces", L"Switch spaces with Ctrl+1-9", L"Swap Ctrl+1-9 and Alt+1-9 so Ctrl+1-9 switches spaces and Alt+1-9 switches tabs.", L"\uE765"}));
+    pageRows.push_back(BuildRow({L"undoCloseTab", L"Undo closing a tab with Ctrl+Z", L"Press Ctrl+Z right after closing a tab to reopen it, until you type or click.", L"\uE7A7"}));
     pageRows.push_back(BuildRow({L"hideLinkAddress", L"Hide link address", L"Hide the hover link URL preview bubble at the bottom corner of the window.", L"\uE71B"}));
     pageRows.push_back(BuildRow({L"hideHistorySuggestions", L"Hide history suggestions", L"Keep visited pages and past searches out of address and command bar suggestions. Searching, Chat and open tabs still show.", L"\uE81C"}));
     pageRows.push_back(BuildRow({L"cleanSearchBox", L"Clean search box", L"Streamline the New Tab and Command Bar into a clean single-line input.", L"\uE721"}));
@@ -7865,13 +10379,132 @@ static mux::FrameworkElement BuildPage(const NavHook& hook) {
     pageRows.push_back(BuildPaintingTintOptionsRow());
     pageRows.push_back(BuildRow({L"dontPopUpDownloads", L"Don't pop up downloads", L"Stops the downloads list from opening by itself for each download.", L"\uE896"}));
     pageRows.push_back(BuildRow({L"hideUpgradeBanner", L"Hide upgrade banner", L"Hide the Chat usage and upgrade card under the command bar.", L"\uE8BD"}));
-    pageRows.push_back(BuildRow({L"segoeUiVariable", L"Force Segoe UI Variable font", L"Forces browser default sans-serif font to Segoe UI Variable (VF) instead of system-ui.", L"\uE8D2"}));
-    pageRows.push_back(BuildRow({L"notoEmoji", L"Noto emoji font", L"Draw emoji in Dia's interface with Noto instead of Segoe UI Emoji. Install Noto Color Emoji (or Noto Emoji) first; only elements that show an emoji are changed.", L"\uE8D2"}));
-    pageRows.push_back(BuildRow({L"notoEmojiFont", L"Emoji font family", L"Which Noto family to stack in front of Dia's fonts: Noto Color Emoji for colour, Noto Emoji for monochrome outlines.", L"\uE790",
+    pageRows.push_back(BuildRow({L"segoeUiVariable", L"Force Segoe UI Variable Display", L"Replaces Segoe UI, Segoe UI Variable, system-ui, and sans-serif with Segoe UI Variable Display across Dia's UI and websites.", L"\uE8D2"}));
+    pageRows.push_back(BuildRow({L"notoEmoji", L"Noto emoji font everywhere", L"Use Noto Color Emoji (or Noto Emoji) instead of Segoe UI Emoji across Dia's entire UI and websites. Install the font first.", L"\uE8D2"}));
+    pageRows.push_back(BuildRow({L"notoEmojiFont", L"Emoji font family", L"Which Noto family to use across Dia's UI and websites: Noto Color Emoji for colour, Noto Emoji for monochrome outlines.", L"\uE790",
         {{L"notoColor", L"Noto Color Emoji"}, {L"notoMono", L"Noto Emoji"}}}));
     stack.Children().Append(BuildSection(L"Page & Search", pageRows));
 
-    // 7. Actions
+    // 7. Local Tweaks (and any patches registered by loaded local tweaks)
+    auto localPatches = LocalTweaks::GetPatches();
+    if (!localPatches.empty()) {
+        std::vector<mux::FrameworkElement> localRows;
+        for (const auto& lp : localPatches) {
+            TweakDef td;
+            td.key = lp.key;
+            td.title = lp.title;
+            td.desc = lp.detail;
+            td.glyph = lp.icon.empty() ? L"\uE74C" : lp.icon.c_str();
+            for (const auto& ch : lp.choices) {
+                td.choices.push_back({ch.first, ch.second});
+            }
+            localRows.push_back(BuildRow(td));
+        }
+        stack.Children().Append(BuildSection(L"Local", localRows));
+    }
+
+    {
+        std::vector<mux::FrameworkElement> ltRows;
+        ltRows.push_back(BuildRow({L"localTweaks", L"Local tweaks",
+            L"Load custom tweak DLLs and source packages from your local tweaks folder.", L"\uE74C"}));
+
+        // Open Local Folder row
+        {
+            muxc::Grid row;
+            row.Padding(mux::Thickness{12, 8, 12, 8});
+            row.MinHeight(40);
+            row.ColumnSpacing(12);
+            muxc::ColumnDefinition c0, c1, c2;
+            c0.Width(mux::GridLengthHelper::Auto());
+            c1.Width(mux::GridLength{1, mux::GridUnitType::Star});
+            c2.Width(mux::GridLengthHelper::Auto());
+            row.ColumnDefinitions().Append(c0);
+            row.ColumnDefinitions().Append(c1);
+            row.ColumnDefinitions().Append(c2);
+
+            muxc::FontIcon icon;
+            icon.Glyph(L"\uED25");
+            icon.FontSize(16);
+            icon.VerticalAlignment(mux::VerticalAlignment::Center);
+            muxc::Grid::SetColumn(icon, 0);
+            row.Children().Append(icon);
+
+            muxc::StackPanel text;
+            text.VerticalAlignment(mux::VerticalAlignment::Center);
+            muxc::TextBlock title;
+            title.Text(L"Local Tweaks Folder");
+            text.Children().Append(title);
+            muxc::TextBlock d;
+            d.Text(L"Drop .dll, .cpp, or .zip tweaks here, or use `diatweaks local add`.");
+            d.FontSize(12);
+            d.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
+            text.Children().Append(d);
+            muxc::Grid::SetColumn(text, 1);
+            row.Children().Append(text);
+
+            muxc::Button btn;
+            btn.Content(winrt::box_value(L"Open folder"));
+            btn.VerticalAlignment(mux::VerticalAlignment::Center);
+            btn.Click([](auto&&, auto&&) {
+                ShellExecuteW(nullptr, L"open", LocalTweaks::LocalDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+            });
+            muxc::Grid::SetColumn(btn, 2);
+            row.Children().Append(btn);
+            ltRows.push_back(row);
+        }
+
+        // Installed items status rows
+        for (const auto& item : LocalTweaks::GetItems()) {
+            muxc::Grid row;
+            row.Padding(mux::Thickness{12, 8, 12, 8});
+            row.MinHeight(36);
+            row.ColumnSpacing(12);
+            muxc::ColumnDefinition c0, c1, c2;
+            c0.Width(mux::GridLengthHelper::Auto());
+            c1.Width(mux::GridLength{1, mux::GridUnitType::Star});
+            c2.Width(mux::GridLengthHelper::Auto());
+            row.ColumnDefinitions().Append(c0);
+            row.ColumnDefinitions().Append(c1);
+            row.ColumnDefinitions().Append(c2);
+
+            muxc::FontIcon icon;
+            icon.Glyph(item.status == L"loaded" ? L"\uE73E" : L"\uE783");
+            icon.FontSize(15);
+            icon.VerticalAlignment(mux::VerticalAlignment::Center);
+            muxc::Grid::SetColumn(icon, 0);
+            row.Children().Append(icon);
+
+            muxc::StackPanel text;
+            text.VerticalAlignment(mux::VerticalAlignment::Center);
+            muxc::TextBlock title;
+            title.Text(item.id);
+            text.Children().Append(title);
+            if (!item.error.empty()) {
+                muxc::TextBlock err;
+                err.Text(item.error);
+                err.FontSize(12);
+                err.Foreground(muxm::SolidColorBrush(winrt::Windows::UI::Color{255, 0xff, 0x6b, 0x6b}));
+                err.TextWrapping(mux::TextWrapping::Wrap);
+                text.Children().Append(err);
+            }
+            muxc::Grid::SetColumn(text, 1);
+            row.Children().Append(text);
+
+            muxc::TextBlock st;
+            st.Text(item.status);
+            st.FontSize(12);
+            st.VerticalAlignment(mux::VerticalAlignment::Center);
+            st.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
+            muxc::Grid::SetColumn(st, 2);
+            row.Children().Append(st);
+
+            ltRows.push_back(row);
+        }
+
+        stack.Children().Append(BuildSection(L"Local Tweaks", ltRows));
+    }
+
+    // 8. Actions
     stack.Children().Append(BuildActionsSection());
 
     scroll.Content(stack);
@@ -7976,6 +10609,7 @@ static void HookNav(muxc::NavigationView nav, InstanceHandle advHandle) {
             }
         }
         CheckProfileSettingsPage(sender);
+        CheckTabsSettingsPage(sender);
     });
 
     Log(L"Patches: added to Settings menu");
@@ -8044,6 +10678,7 @@ void CheckActiveSettingsPage() {
     for (auto& h : t_navs) {
         if (auto n = h.nav.get()) {
             CheckProfileSettingsPage(n);
+            CheckTabsSettingsPage(n);
         }
     }
 }
@@ -8275,6 +10910,201 @@ static void WriteNtpProbe() {
     DeleteFileW(g_ntpProbeRequestPath);
 }
 
+// ---------------------------------------------------------------- Ctrl+1-9 spaces, Undo closing a tab, Zoom on double-click
+static const ULONG_PTR kKeysTag = 0x44544B59;  // 'DTKY'
+static std::atomic<bool> g_spaceKeys{false}, g_undoClose{false}, g_zoomTopEdge{false};
+static std::atomic<bool> g_undoArmed{false};
+static std::atomic<bool> g_textUndo{false};
+static std::atomic<unsigned> g_swappedDigits{0};
+
+static void SendTagged(std::initializer_list<std::pair<WORD, bool>> keys) {
+    INPUT in[16]{};
+    UINT n = 0;
+    for (auto& [vk, down] : keys) {
+        if (n == 16) break;
+        in[n].type = INPUT_KEYBOARD;
+        in[n].ki.wVk = vk;
+        in[n].ki.dwFlags = down ? 0 : KEYEVENTF_KEYUP;
+        in[n++].ki.dwExtraInfo = kKeysTag;
+    }
+    SendInput(n, in, sizeof(INPUT));
+}
+
+static bool IsSpaceModifierKey(DWORD vk) {
+    switch (vk) {
+    case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT:
+    case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
+    case VK_MENU: case VK_LMENU: case VK_RMENU:
+    case VK_LWIN: case VK_RWIN: case VK_CAPITAL:
+        return true;
+    }
+    return false;
+}
+
+static LRESULT CALLBACK SpaceKeysHook(int code, WPARAM wp, LPARAM lp) {
+    if (code != HC_ACTION) return CallNextHookEx(nullptr, code, wp, lp);
+    auto* k = reinterpret_cast<KBDLLHOOKSTRUCT*>(lp);
+    if (k->dwExtraInfo == kKeysTag) return CallNextHookEx(nullptr, code, wp, lp);
+    bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
+    DWORD vk = k->vkCode;
+    bool digit = vk >= '1' && vk <= '9';
+    unsigned bit = digit ? 1u << (vk - '0') : 0;
+    if (!down) {
+        if (bit && (g_swappedDigits.fetch_and(~bit) & bit)) return 1;
+        return CallNextHookEx(nullptr, code, wp, lp);
+    }
+    if (IsSpaceModifierKey(vk)) return CallNextHookEx(nullptr, code, wp, lp);
+    bool armed = g_undoArmed.exchange(false);
+    bool ctrl = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    bool alt = (GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+    bool shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    bool win = ((GetAsyncKeyState(VK_LWIN) | GetAsyncKeyState(VK_RWIN)) & 0x8000) != 0;
+    if (shift || win || ctrl == alt || !IsMainDiaWindow(GetForegroundWindow())) {
+        return CallNextHookEx(nullptr, code, wp, lp);
+    }
+    if (vk == 'Z' && ctrl && armed && g_undoClose.load() && !g_textUndo.load()) {
+        SendTagged({{VK_SHIFT, true}, {'T', true}, {'T', false}, {VK_SHIFT, false}});
+        return 1;
+    }
+    if (digit && g_spaceKeys.load()) {
+        WORD d = (WORD)vk;
+        g_swappedDigits |= bit;
+        if (ctrl) {
+            SendTagged({{VK_CONTROL, false}, {VK_MENU, true}, {d, true}, {d, false}, {VK_MENU, false}, {VK_CONTROL, true}});
+        } else {
+            SendTagged({{0xE8, true}, {0xE8, false}, {VK_MENU, false}, {VK_CONTROL, true}, {d, true}, {d, false},
+                        {VK_CONTROL, false}, {VK_MENU, true}});
+        }
+        return 1;
+    }
+    return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+static LRESULT CALLBACK SpaceMouseHook(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION) {
+        if (wp == WM_LBUTTONDOWN || wp == WM_RBUTTONDOWN || wp == WM_MBUTTONDOWN || wp == WM_XBUTTONDOWN) {
+            g_undoArmed.store(false);
+        }
+        if (wp == WM_LBUTTONDOWN && g_zoomTopEdge.load()) {
+            auto* ms = reinterpret_cast<MSLLHOOKSTRUCT*>(lp);
+            static ULONGLONG s_lastClickTick = 0;
+            static POINT s_lastClickPt{};
+            ULONGLONG now = GetTickCount64();
+            int dx = std::abs(ms->pt.x - s_lastClickPt.x);
+            int dy = std::abs(ms->pt.y - s_lastClickPt.y);
+            if (s_lastClickTick && (now - s_lastClickTick) <= GetDoubleClickTime() &&
+                dx <= GetSystemMetrics(SM_CXDOUBLECLK) / 2 &&
+                dy <= GetSystemMetrics(SM_CYDOUBLECLK) / 2) {
+                s_lastClickTick = 0;
+                HWND fg = GetForegroundWindow();
+                RECT wr{};
+                if (IsMainDiaWindow(fg) && GetWindowRect(fg, &wr)) {
+                    if (ms->pt.y >= wr.top && ms->pt.y <= wr.top + 8 &&
+                        ms->pt.x >= wr.left + 8 && ms->pt.x <= wr.right - 8) {
+                        PostMessageW(fg, WM_SYSCOMMAND, IsZoomed(fg) ? SC_RESTORE : SC_MAXIMIZE, 0);
+                    }
+                }
+            } else {
+                s_lastClickTick = now;
+                s_lastClickPt = ms->pt;
+            }
+        }
+    }
+    return CallNextHookEx(nullptr, code, wp, lp);
+}
+
+static LowLevelHookThread g_spaceHooks;
+
+static void SetSpaceKeys(bool spaces, bool undo, bool zoom) {
+    g_spaceKeys.store(spaces);
+    g_undoClose.store(undo);
+    g_zoomTopEdge.store(zoom);
+    if (!undo) g_undoArmed.store(false);
+    static DWORD owner = 0;
+    if (!owner) {
+        if (!spaces && !undo && !zoom) return;
+        owner = GetCurrentThreadId();
+    }
+    if (GetCurrentThreadId() != owner) return;
+    static bool failed = false;
+    static bool needMouse = false;
+    bool on = spaces || undo || zoom;
+    bool wantMouse = undo || zoom;
+    if (!on) failed = false;
+    if (on && g_spaceHooks.Running() && needMouse != wantMouse) g_spaceHooks.Stop();
+    if (on == g_spaceHooks.Running() || (on && failed)) return;
+    if (!on) {
+        g_spaceHooks.Stop();
+        g_swappedDigits.store(0);
+    } else if (!g_spaceHooks.Start(wantMouse ? SpaceMouseHook : nullptr, (spaces || undo) ? SpaceKeysHook : nullptr)) {
+        failed = true;
+        Log(L"space keys: hook failed %lu", g_spaceHooks.Error());
+    } else {
+        needMouse = wantMouse;
+        Log(L"space keys: hook on (spaces=%d, undo=%d, zoom=%d)", spaces, undo, zoom);
+    }
+}
+
+static int CountTabRows() {
+    std::set<void*> seen;
+    for (auto h : FindNodes(L"RowsPanel")) {
+        if (auto rows = Obj<mux::FrameworkElement>(h)) {
+            std::function<void(const mux::DependencyObject&)> walk = [&](const mux::DependencyObject& obj) {
+                int n = muxm::VisualTreeHelper::GetChildrenCount(obj);
+                for (int i = 0; i < n; ++i) {
+                    auto ch = muxm::VisualTreeHelper::GetChild(obj, i);
+                    if (auto uc = ch.try_as<muxc::UserControl>()) {
+                        if (auto g = uc.Content().try_as<muxc::Grid>(); g && g.ColumnDefinitions().Size() == 5) {
+                            seen.insert(winrt::get_abi(uc));
+                            continue;
+                        }
+                    }
+                    walk(ch);
+                }
+            };
+            walk(rows);
+        }
+    }
+    return (int)seen.size();
+}
+
+static bool FocusedTextCanUndo() {
+    HWND fg = GetForegroundWindow();
+    std::set<void*> roots;
+    for (auto h : FindNodes(L"RowsPanel")) {
+        auto fe = Obj<mux::FrameworkElement>(h);
+        auto root = fe ? fe.XamlRoot() : nullptr;
+        if (!root || !roots.insert(winrt::get_abi(root)).second || TopWindowFor(root) != fg) continue;
+        auto f = mux::Input::FocusManager::GetFocusedElement(root);
+        if (auto tb = f.try_as<muxc::TextBox>()) return tb.CanUndo();
+        if (auto rb = f.try_as<muxc::RichEditBox>()) return rb.Document().CanUndo();
+        return false;
+    }
+    return false;
+}
+
+static void UpdateUndoClose() {
+    static thread_local int s_rows = -1;
+    static thread_local ULONGLONG s_peekSeen = 0;
+    static thread_local ULONGLONG s_lastScan = 0;
+    if (!g_undoClose.load()) {
+        s_rows = -1;
+        return;
+    }
+    ULONGLONG now = GetTickCount64();
+    if (g_peekWindow.load() != nullptr) s_peekSeen = now;
+    if (g_undoArmed.load()) g_textUndo.store(FocusedTextCanUndo());
+    if (now - s_lastScan < 250 && s_rows >= 0) return;
+    s_lastScan = now;
+    int n = CountTabRows();
+    if (s_rows >= 0 && n < s_rows && (now - s_peekSeen) > 1500) {
+        g_textUndo.store(FocusedTextCanUndo());
+        g_undoArmed.store(true);
+        Log(L"undo close: %d -> %d tab rows, Ctrl+Z reopens", s_rows, n);
+    }
+    s_rows = n;
+}
+
 // ---------------------------------------------------------------- diagnostics callback
 
 class Tap : public IObjectWithSite, public IVisualTreeServiceCallback2 {
@@ -8397,9 +11227,15 @@ public:
 
         if (mutation == Add) {
             // Only record the node here. Applying inside this callback can
-            // re-enter the tree service; the timer does the work next tick.
+            // re-enter the tree service; post a coalesced immediate message so
+            // Advanced Colors & Window Material apply on the next frame (<1ms).
             g_treeDirty.store(true);
             EnsureTimerOnThisThread();
+            if (!g_fastApplyQueued.exchange(true)) {
+                if (HWND ping = g_pingWnd.load()) {
+                    PostMessageW(ping, WM_DT_FAST_APPLY, 0, 0);
+                }
+            }
         } else if (mutation == Remove) {
             g_treeDirty.store(true);
         }
@@ -8432,17 +11268,22 @@ public:
             if (hw) CloseHandle(hw);
         }
         SetTimer(nullptr, 0, 250, TimerProc);
+        if (!g_fastApplyQueued.exchange(true)) {
+            if (HWND ping = g_pingWnd.load()) {
+                PostMessageW(ping, WM_DT_FAST_APPLY, 0, 0);
+            }
+        }
         Log(L"timer on ui thread %lu", thread);
     }
 
 private:
-    static std::atomic<int> g_lastStamp;
+    static std::atomic<uint64_t> g_lastStamp;
 
     static void CALLBACK TimerProc(HWND, UINT, UINT_PTR, DWORD) {
         ReadConfig();
-        const int stamp = CfgStamp();
+        const uint64_t stamp = CfgStamp();
         const bool configChanged = stamp != g_lastStamp.exchange(stamp);
-        if (configChanged) Log(L"config changed -> 0x%X", stamp);
+        if (configChanged) Log(L"config changed -> 0x%llX", stamp);
 
         // The CLI can ask for a snapshot of every named element; the answer is
         // written from this UI thread so the node table is not raced.
@@ -8450,10 +11291,21 @@ private:
         if (GetFileAttributesW(g_ntpProbeRequestPath) != INVALID_FILE_ATTRIBUTES) WriteNtpProbe();
 
         bool treeDirty = g_treeDirty.exchange(false);
+        static thread_local std::wstring s_lastAdvProf;
+        std::wstring curAdvProf = AdvancedColors::Enabled() ? Engine_ActiveProfileName() : L"";
+        bool profileChanged = (curAdvProf != s_lastAdvProf);
+        if (profileChanged) s_lastAdvProf = curAdvProf;
         bool currentIsNewTab = IsNewTab();
         static bool s_lastIsNewTab = false;
         bool tabChanged = (currentIsNewTab != s_lastIsNewTab);
         s_lastIsNewTab = currentIsNewTab;
+
+        static bool s_lastZoomed = false;
+        bool curZoomed = (g_edgeToEdge.load() && g_edgeToEdgeFullscreenOnly.load())
+                             ? IsWindowFullscreenOrZoomed(GetForegroundWindow())
+                             : false;
+        bool zoomedChanged = (curZoomed != s_lastZoomed);
+        s_lastZoomed = curZoomed;
 
         // Window-frame tweaks belong to the window, so they must be applied to
         // every window Dia opens, not only when the config changed. Keeping
@@ -8463,18 +11315,20 @@ private:
         static ULONGLONG s_lastDwmSync = 0;
         static bool s_dwmTweaksWereApplied = false;
         ULONGLONG nowTicks = GetTickCount64();
-        if (configChanged || nowTicks - s_lastDwmSync >= 1000) {
+        if (configChanged || zoomedChanged || profileChanged || nowTicks - s_lastDwmSync >= 1000) {
             s_lastDwmSync = nowTicks;
             bool dwmTweaksOn = g_edgeToEdge.load() || g_squareSidebarCorners.load() ||
                                (g_cfg.windowMaterial != L"default" &&
-                                g_cfg.windowMaterial != L"none");
+                                g_cfg.windowMaterial != L"none") ||
+                               (g_themeMode.load() != 0) ||
+                               (AdvancedColors::GetActiveThemeMode() != 0);
             if (dwmTweaksOn || s_dwmTweaksWereApplied) {
                 ApplyDwmToProcessWindows();
                 s_dwmTweaksWereApplied = dwmTweaksOn;
             }
         }
 
-        if (configChanged || treeDirty || tabChanged) {
+        if (configChanged || treeDirty || tabChanged || zoomedChanged || profileChanged) {
             ApplyAllOnThisThread();
             SettingsUi::ScanForSettings();
             SettingsUi::SyncToggles();
@@ -8512,10 +11366,15 @@ private:
             }
         }
         DevMode::Tick();
+        Boosts::Tick();
+        AdvancedColors::Tick();
+        LocalTweaks::Tick();
+        SetSpaceKeys(g_ctrlSpaces.load(), g_undoCloseTab.load(), g_zoomOnDoubleClick.load());
+        UpdateUndoClose();
     }
 };
 
-std::atomic<int> Tap::g_lastStamp{-1};
+std::atomic<uint64_t> Tap::g_lastStamp{~0ULL};
 
 // ---------------------------------------------------------------- attach
 

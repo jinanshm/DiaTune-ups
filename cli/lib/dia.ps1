@@ -131,9 +131,10 @@ function Get-DiaWindows {
     Starts Dia through its package identity.
 
 .DESCRIPTION
-    The Developer mode tweak needs Chromium's DevTools, and Chromium only
-    offers them when the browser is started with a debugging port. When that
-    tweak is on, Dia is started with the port instead of through the shell.
+    The Developer mode and Advanced Colors tweaks need Chromium's DevTools,
+    and Chromium only offers them when the browser is started with a
+    debugging port. When either tweak is on, Dia is started with the port
+    instead of through the shell.
 #>
 function Start-Dia {
     # The debugging port Chromium's DevTools listen on.
@@ -142,7 +143,27 @@ function Start-Dia {
     $needsDebugPort = $false
     try {
         $state = Read-State
-        $needsDebugPort = [bool]$state['developerMode']
+        # Advanced Colors, Theme mode, and font tweaks also need the port:
+        # Chromium pages (chat, NTP, web tabs) take prefers-color-scheme and
+        # fonts from the OS/CSS, so these tweaks mirror into them over CDP.
+        $needsDebugPort = [bool]$state['developerMode'] -or
+                          [bool]$state['advancedColors'] -or
+                          [bool]$state['segoeUiVariable'] -or
+                          [bool]$state['notoEmoji'] -or
+                          ($state['themeMode'] -in @('light', 'dark'))
+
+        # Toggles changed from Dia's in-app Settings UI are written to xaml.cfg
+        # directly (even when state.json does not exist), so check it too.
+        $xamlCfg = Join-Path $env:LOCALAPPDATA 'DiaTweaks\xaml.cfg'
+        if (-not $needsDebugPort -and (Test-Path -LiteralPath $xamlCfg)) {
+            foreach ($line in (Get-Content -LiteralPath $xamlCfg -ErrorAction SilentlyContinue)) {
+                if ($line -match '^(developerMode|advancedColors|segoeUiVariable|notoEmoji)=1\s*$' -or
+                    $line -match '^themeMode=(light|dark)\s*$') {
+                    $needsDebugPort = $true
+                    break
+                }
+            }
+        }
     } catch {
         $needsDebugPort = $false
     }

@@ -89,8 +89,8 @@ foreach ($key in @('edgeToEdge', 'squareSidebarCorners', 'keepWindowsActive',
         'hideToolbar', 'toolbarColor', 'revealToolbarOnHover', 'hideSidebarButton', 'hideChatButton', 'showAddressField',
         'showToolbarWithSidebar', 'showToolbarOnNewTab', 'hideTrafficLights',
         'hidePersonalizeButton', 'hideUpgradeBanner', 'hideTabSearchButton',
-        'profileEmoji', 'sidebarGrain', 'pinnedExtensions', 'hideLoadingAnimation',
-        'hidePinnedTabBorder', 'hideTabHoverCard', 'translucentSidebar', 'windowMaterial',
+        'profileEmoji', 'advancedColors', 'sidebarGrain', 'pinnedExtensions', 'hideLoadingAnimation',
+        'hidePinnedTabBorder', 'hideTabHoverCard', 'arcBoosts', 'translucentSidebar', 'windowMaterial',
         'dontPopUpDownloads', 'cleanSearchBox', 'hideLinkAddress', 'notoEmoji')) {
     Assert-True ($supported -contains $key) "$key is supported"
 }
@@ -161,8 +161,9 @@ Assert-Equal 2 $LASTEXITCODE 'unknown commands exit with 2'
 # --- Docs ------------------------------------------------------------------
 
 $readme = Get-Content -LiteralPath (Join-Path $root 'README.md') -Raw -Encoding UTF8
-foreach ($key in $keys) {
-    Assert-True ($readme.Contains($key)) "README documents $key"
+foreach ($patch in $manifest.patches) {
+    if ($patch.local) { continue }
+    Assert-True ($readme.Contains($patch.key)) "README documents $($patch.key)"
 }
 
 if (-not (Test-Path -LiteralPath (Join-Path $root 'bin\diatweaks-agent.ps1')) -and

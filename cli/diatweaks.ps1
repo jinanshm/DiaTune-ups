@@ -9,6 +9,7 @@ $env:SEE_MASK_NOZONECHECKS = '1'
 . (Join-Path $PSScriptRoot 'lib\windows.ps1')
 . (Join-Path $PSScriptRoot 'lib\dia.ps1')
 . (Join-Path $PSScriptRoot 'lib\state.ps1')
+. (Join-Path $PSScriptRoot 'lib\local.ps1')
 
 $usage = @'
 Turn Dia tweaks on and off on Windows.
@@ -25,6 +26,7 @@ Commands:
   dump                    List Dia's live XAML element names (for new tweaks)
   watch                   Keep applying them as Dia opens windows
   launch                  Open Dia, then apply the tweaks
+  local <subcommand>      Manage local tweaks (list, add, build, remove, open, export, doctor)
   restore [--purge]       Put Dia's windows back to normal
   help                    Show this message
 
@@ -78,6 +80,8 @@ function Write-TweakList {
         $title = $patch.title
         if (-not $patch.supported) {
             $title += '  (not available on Windows)'
+        } elseif ($patch.local) {
+            $title += '  (local)'
         }
         Write-Host ("{0,-4} {1,-$width}  {2}" -f $status, $patch.key, $title)
     }
@@ -173,6 +177,18 @@ function Invoke-Status {
         }
     } else {
         Write-Info 'Keep-awake: off.'
+    }
+
+    if ($state['normalLaunch']) {
+        if (Test-WatcherRunning) {
+            Write-Info 'Launch watcher: running.'
+        } elseif (-not (Test-AgentBuilt)) {
+            Write-Info 'Launch watcher: not built (run scripts\build.ps1).'
+        } else {
+            Write-Info 'Launch watcher: not running.'
+        }
+    } else {
+        Write-Info 'Launch watcher: off.'
     }
 
     $windowsEleven = if (Test-WindowsEleven) { 'yes' } else { 'no' }
@@ -364,6 +380,7 @@ function Invoke-Restore {
     param([bool]$Purge)
 
     Stop-Agent
+    Sync-NormalLaunch -Enabled $false
     $restored = Invoke-RestoreWindows
 
     if ($Purge) {
@@ -459,6 +476,9 @@ try {
         }
         'launch' {
             Invoke-Launch
+        }
+        'local' {
+            Invoke-LocalCommand -ArgsList $names
         }
         'restore' {
             Invoke-Restore -Purge $purge
