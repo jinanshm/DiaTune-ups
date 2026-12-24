@@ -5,7 +5,8 @@
 
 [CmdletBinding()]
 param(
-    [switch]$SkipAgent
+    [switch]$SkipAgent,
+    [switch]$NoKillDia
 )
 
 $ErrorActionPreference = 'Stop'
@@ -23,9 +24,11 @@ if (-not (Test-Path -LiteralPath $source)) {
 New-Item -ItemType Directory -Force -Path $outDir, $objDir | Out-Null
 
 # A running helper locks the old exe on Windows.
-Get-Process -Name 'diatweaks-watch', 'diatweaks-agent', 'Dia' -ErrorAction SilentlyContinue |
-    Stop-Process -Force -ErrorAction SilentlyContinue
-Start-Sleep -Milliseconds 300
+if (-not $NoKillDia) {
+    Get-Process -Name 'diatweaks-watch', 'diatweaks-agent', 'Dia' -ErrorAction SilentlyContinue |
+        Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 300
+}
 
 function Find-VcVars {
     $programFilesX86 = [Environment]::GetFolderPath('ProgramFilesX86')
@@ -204,8 +207,10 @@ or put them in src\xaml\projection.
     )
     [System.IO.File]::WriteAllLines($batch, $lines, [System.Text.UTF8Encoding]::new($false))
 
-    Get-Process -Name 'Dia' -ErrorAction SilentlyContinue |
-        Stop-Process -Force -ErrorAction SilentlyContinue
+    if (-not $NoKillDia) {
+        Get-Process -Name 'Dia' -ErrorAction SilentlyContinue |
+            Stop-Process -Force -ErrorAction SilentlyContinue
+    }
     & cmd.exe /c $batch
     if ($LASTEXITCODE -ne 0) {
         throw @"
@@ -216,11 +221,19 @@ Windows releases bin\diatweaks-xaml.dll, then run scripts\build.ps1 again.
 
     if ($isLocked) {
         try {
-            Copy-Item -LiteralPath $targetDll -Destination $dll -Force
+            Copy-Item -LiteralPath $targetDll -Destination $dll -Force -ErrorAction Stop
             Remove-Item -LiteralPath $targetDll -Force -ErrorAction SilentlyContinue
             $isLocked = $false
         } catch {
-            Write-Warning "Dia is currently running and locking bin\diatweaks-xaml.dll. Built bin\diatweaks-xaml-test.dll. Close Dia and run scripts\update-dll.ps1 to update diatweaks-xaml.dll."
+            try {
+                $bak = "$dll.old.$(Get-Date -Format 'yyyyMMddHHmmss')"
+                Move-Item -LiteralPath $dll -Destination $bak -Force -ErrorAction Stop
+                Move-Item -LiteralPath $targetDll -Destination $dll -Force -ErrorAction Stop
+                $isLocked = $false
+                Write-Host "Swapped locked diatweaks-xaml.dll (old copy moved to $(Split-Path -Leaf $bak))." -ForegroundColor Yellow
+            } catch {
+                Write-Warning "Dia is currently running and locking bin\diatweaks-xaml.dll. Built bin\diatweaks-xaml-test.dll. Close Dia and run scripts\update-dll.ps1 to update diatweaks-xaml.dll."
+            }
         }
     }
 

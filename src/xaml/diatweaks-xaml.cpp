@@ -9828,11 +9828,76 @@ static std::wstring LocalHeadSha() {
     return widen(head);
 }
 
+static constexpr int kCurVerMajor = 1, kCurVerMinor = 2, kCurVerPatch = 0;
+
+static bool IsNewerSemver(const std::wstring& ver) {
+    int remA = 0, remB = 0, remC = 0;
+    const wchar_t* s = (!ver.empty() && (ver[0] == L'v' || ver[0] == L'V')) ? ver.c_str() + 1 : ver.c_str();
+    if (swscanf_s(s, L"%d.%d.%d", &remA, &remB, &remC) < 2) return false;
+    return remA > kCurVerMajor ||
+           (remA == kCurVerMajor && remB > kCurVerMinor) ||
+           (remA == kCurVerMajor && remB == kCurVerMinor && remC > kCurVerPatch);
+}
+
+static bool HasGitDir(const std::wstring& root) {
+    if (root.empty()) return false;
+    DWORD attr = GetFileAttributesW((root + L"\\.git").c_str());
+    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static std::wstring ReadUpdateStatusLine() {
+    wchar_t local[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH) || !local[0]) return {};
+    std::wstring path = std::wstring(local) + L"\\DiaTweaks\\update.status.txt";
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                           OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return {};
+    DWORD size = GetFileSize(f, nullptr);
+    if (size == 0 || size == INVALID_FILE_SIZE || size > 4096) { CloseHandle(f); return {}; }
+    std::string buf(size, '\0');
+    DWORD read = 0;
+    bool ok = ReadFile(f, buf.data(), size, &read, nullptr) && read > 0;
+    CloseHandle(f);
+    if (!ok) return {};
+    // Strip UTF-8 BOM if present
+    size_t off = (read >= 3 && (unsigned char)buf[0] == 0xEF && (unsigned char)buf[1] == 0xBB && (unsigned char)buf[2] == 0xBF) ? 3 : 0;
+    std::string s = buf.substr(off, read - off);
+    while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ')) s.pop_back();
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
+    if (wlen <= 0) return {};
+    std::wstring out(wlen, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), out.data(), wlen);
+    return out;
+}
+
+static RemoteVersionInfo CheckLatestReleaseVersion() {
+    RemoteVersionInfo info;
+    std::string body;
+    if (!HttpGetBody(L"api.github.com", L"/repos/jinanshm/DiaTune-ups/releases/latest", body))
+        return info;
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, body.data(), (int)body.size(), nullptr, 0);
+    if (wlen <= 0) return info;
+    std::wstring jsonStr(wlen, L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, body.data(), (int)body.size(), jsonStr.data(), wlen);
+    try {
+        winrt::Windows::Data::Json::JsonObject root;
+        if (winrt::Windows::Data::Json::JsonObject::TryParse(winrt::hstring(jsonStr), root)) {
+            info.version = std::wstring(root.GetNamedString(L"tag_name", L""));
+            info.date = std::wstring(root.GetNamedString(L"published_at", L""));
+            if (info.date.size() > 10) info.date.resize(10);
+            info.title = std::wstring(root.GetNamedString(L"name", L""));
+            info.success = !info.version.empty();
+            info.isNewer = info.success && IsNewerSemver(info.version);
+        }
+    } catch (...) {}
+    return info;
+}
+
 static RemoteVersionInfo CheckChangelogVersion() {
     RemoteVersionInfo info;
     std::string body;
     if (!HttpGetBody(L"raw.githubusercontent.com",
-                     L"/jinanshm/DiaTweaks-Win/master/changelog.json", body))
+                     L"/jinanshm/DiaTune-ups/master/changelog.json", body))
         return info;
     int wlen = MultiByteToWideChar(CP_UTF8, 0, body.data(), (int)body.size(), nullptr, 0);
     if (wlen <= 0) return info;
@@ -9849,10 +9914,7 @@ static RemoteVersionInfo CheckChangelogVersion() {
                 info.date = std::wstring(first.GetNamedString(L"date", L""));
                 info.title = std::wstring(first.GetNamedString(L"title", L""));
                 info.success = true;
-                int curA = 1, curB = 1, curC = 2, remA = 0, remB = 0, remC = 0;
-                swscanf_s(info.version.c_str(), L"%d.%d.%d", &remA, &remB, &remC);
-                info.isNewer = remA > curA || (remA == curA && remB > curB) ||
-                               (remA == curA && remB == curB && remC > curC);
+                info.isNewer = IsNewerSemver(info.version);
             }
         }
     } catch (...) {}
@@ -9860,11 +9922,16 @@ static RemoteVersionInfo CheckChangelogVersion() {
 }
 
 static RemoteVersionInfo CheckForUpdatesOnline() {
-    // Prefer the git commit: GitHub does not publish a release for every build,
-    // but every build is a push to master. Comparing SHAs "catches up" to all of
-    // them, including ones where the hard-coded version was never bumped.
+    // Release-zip installs compare against GitHub Releases (no .git folder).
+    if (!HasGitDir(RepoRoot())) {
+        RemoteVersionInfo rel = CheckLatestReleaseVersion();
+        if (rel.success) return rel;
+        return CheckChangelogVersion();
+    }
+
+    // Git-clone installs compare the checked-out commit SHA against origin/master.
     std::string body;
-    if (HttpGetBody(L"api.github.com", L"/repos/jinanshm/DiaTweaks-Win/commits/master", body)) {
+    if (HttpGetBody(L"api.github.com", L"/repos/jinanshm/DiaTune-ups/commits/master", body)) {
         try {
             int wlen = MultiByteToWideChar(CP_UTF8, 0, body.data(), (int)body.size(), nullptr, 0);
             if (wlen > 0) {
@@ -9879,7 +9946,6 @@ static RemoteVersionInfo CheckForUpdatesOnline() {
                         info.success = true;
                         if (root.HasKey(L"commit")) {
                             auto commit = root.GetNamedObject(L"commit");
-                            info.date = std::wstring(commit.GetNamedString(L"date", L""));
                             if (commit.HasKey(L"message")) {
                                 std::wstring msg = std::wstring(commit.GetNamedString(L"message", L""));
                                 size_t nl = msg.find(L'\n');
@@ -9887,22 +9953,17 @@ static RemoteVersionInfo CheckForUpdatesOnline() {
                             }
                             if (commit.HasKey(L"author")) {
                                 auto author = commit.GetNamedObject(L"author");
-                                if (info.date.empty())
-                                    info.date = std::wstring(author.GetNamedString(L"date", L""));
+                                info.date = std::wstring(author.GetNamedString(L"date", L""));
+                                if (info.date.size() > 10) info.date.resize(10);
                             }
                         }
                         std::wstring local = LocalHeadSha();
                         info.isNewer = !local.empty() && local != sha;
                         if (local.empty()) {
-                            // No local git metadata (e.g. installed from a zip):
-                            // fall back to the changelog version comparison.
-                            RemoteVersionInfo fallback = CheckChangelogVersion();
-                            if (fallback.success) {
-                                info.version = fallback.version;
-                                info.date = fallback.date;
-                                info.title = fallback.title;
-                                info.isNewer = fallback.isNewer;
-                            }
+                            RemoteVersionInfo fallback = CheckLatestReleaseVersion();
+                            if (fallback.success) return fallback;
+                            fallback = CheckChangelogVersion();
+                            if (fallback.success) return fallback;
                         }
                         return info;
                     }
@@ -9910,7 +9971,8 @@ static RemoteVersionInfo CheckForUpdatesOnline() {
             }
         } catch (...) {}
     }
-    // GitHub API unavailable (offline / rate limited): fall back to changelog.
+    RemoteVersionInfo rel = CheckLatestReleaseVersion();
+    if (rel.success) return rel;
     return CheckChangelogVersion();
 }
 
@@ -9982,45 +10044,65 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
                         } else if (info.success) {
                             dd.Text(L"You're up to date - refreshing the current build anyway...");
                         } else {
-                            dd.Text(L"Couldn't reach GitHub - trying a direct pull...");
+                            dd.Text(L"Couldn't reach GitHub - trying the updater anyway...");
                         }
                     });
                 }
 
-                // Launch PowerShell hidden via ShellExecuteEx (no cmd.exe /c
-                // console window), wait for it, then report back on the UI thread.
-                wchar_t params[1400]{};
-                swprintf_s(params, _countof(params),
-                    L"-NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "
-                    L"\"Set-Location -LiteralPath '%s'; git pull origin master; "
-                    L"& powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden "
-                    L"-File '.\\scripts\\build.ps1' -SkipAgent\"", RepoRoot().c_str());
-                SHELLEXECUTEINFOW sei{};
-                sei.cbSize = sizeof(sei);
-                sei.fMask = SEE_MASK_NOCLOSEPROCESS;
-                sei.lpVerb = L"open";
-                sei.lpFile = L"powershell.exe";
-                sei.lpParameters = params;
-                sei.nShow = SW_HIDE;
-                bool launched = ShellExecuteExW(&sei) != FALSE && sei.hProcess;
-                if (launched) {
-                    WaitForSingleObject(sei.hProcess, 10 * 60 * 1000);
-                    CloseHandle(sei.hProcess);
+                // Launch scripts\update.ps1 hidden via ShellExecuteEx (handles both
+                // release-zip downloads and git-clone pull+rebuild without killing Dia).
+                std::wstring root = RepoRoot();
+                std::wstring updateScript = root + L"\\scripts\\update.ps1";
+                bool ok = false;
+                DWORD exitCode = 1;
+                std::wstring statusMsg;
+                if (GetFileAttributesW(updateScript.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    wchar_t params[1600]{};
+                    swprintf_s(params, _countof(params),
+                        L"-NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden "
+                        L"-File \"%s\" -InstallRoot \"%s\"",
+                        updateScript.c_str(), root.c_str());
+                    SHELLEXECUTEINFOW sei{};
+                    sei.cbSize = sizeof(sei);
+                    sei.fMask = SEE_MASK_NOCLOSEPROCESS;
+                    sei.lpVerb = L"open";
+                    sei.lpFile = L"powershell.exe";
+                    sei.lpParameters = params;
+                    sei.nShow = SW_HIDE;
+                    bool launched = ShellExecuteExW(&sei) != FALSE && sei.hProcess;
+                    if (launched) {
+                        DWORD waitRes = WaitForSingleObject(sei.hProcess, 10 * 60 * 1000);
+                        if (waitRes == WAIT_OBJECT_0 && GetExitCodeProcess(sei.hProcess, &exitCode)) {
+                            ok = (exitCode == 0);
+                        } else if (waitRes == WAIT_TIMEOUT) {
+                            statusMsg = L"Update timed out. Check %LOCALAPPDATA%\\DiaTweaks\\update.log.";
+                        }
+                        CloseHandle(sei.hProcess);
+                    } else {
+                        statusMsg = L"Couldn't start the updater. Check that PowerShell is available.";
+                    }
+                } else {
+                    statusMsg = L"Updater script is missing. Re-download the latest release from GitHub.";
+                }
+
+                if (statusMsg.empty()) {
+                    statusMsg = ReadUpdateStatusLine();
+                }
+                if (statusMsg.empty()) {
+                    statusMsg = ok
+                        ? L"Dia Tune-ups updated. Restart Dia to load the new build."
+                        : L"Update failed. Check %LOCALAPPDATA%\\DiaTweaks\\update.log.";
                 }
 
                 if (queue) {
-                    queue.TryEnqueue([btnWeak, descWeak, launched]() {
+                    queue.TryEnqueue([btnWeak, descWeak, ok, statusMsg]() {
                         auto bb = btnWeak.get();
                         auto dd = descWeak.get();
                         if (bb) {
-                            bb.Content(winrt::box_value(launched ? L"Updated \u2713" : L"Try again"));
+                            bb.Content(winrt::box_value(ok ? L"Updated \u2713" : L"Try again"));
                             bb.IsEnabled(true);
                         }
-                        if (dd) {
-                            dd.Text(launched
-                                ? L"Dia Tune-ups updated. Restart Dia to load the new build."
-                                : L"Couldn't start the updater. Check that PowerShell is available.");
-                        }
+                        if (dd) dd.Text(statusMsg);
                     });
                 }
             }).detach();

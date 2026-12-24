@@ -26,6 +26,7 @@ Commands:
   dump                    List Dia's live XAML element names (for new tweaks)
   watch                   Keep applying them as Dia opens windows
   launch                  Open Dia, then apply the tweaks
+  update                  Update Dia Tune-ups to the latest version
   local <subcommand>      Manage local tweaks (list, add, build, remove, open, export, doctor)
   restore [--purge]       Put Dia's windows back to normal
   help                    Show this message
@@ -476,6 +477,11 @@ try {
         }
         'launch' {
             Invoke-Launch
+        }
+        'update' {
+            $updateScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts\update.ps1'
+            & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $updateScript
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
         'local' {
             Invoke-LocalCommand -ArgsList $names
