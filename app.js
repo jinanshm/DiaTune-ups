@@ -7,8 +7,10 @@
   const STATUS_FILTERS = ['all', 'stable', 'beta', 'experimental'];
   const VIDEO_EXT_RE = /\.(mp4|webm)$/i;
   const ALLOWED_MEDIA_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'mp4', 'webm']);
+  const ALLOWED_SOURCE_EXTS = new Set(['cpp', 'cc', 'c', 'h', 'hpp', 'def', 'rc', 'md', 'txt', 'json']);
   const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
   const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
+  const MAX_SOURCE_BYTES = 2 * 1024 * 1024;
 
   // Load licensed fonts securely:
   // - Production: injected at deploy time via FONTS_CSS_URL secret (never committed).
@@ -44,6 +46,9 @@
     query: '',
     uploadedFile: null,
     uploadedObjectUrl: '',
+    sourceFiles: [],
+    folderManuallyEdited: false,
+    showValidation: false,
   };
 
   function el(tag, attrs = {}, children = []) {
@@ -96,8 +101,112 @@
 
   function folderify(text) {
     return String(text || '')
-      .replace(/[^A-Za-z0-9_-]+/g, '')
-      .slice(0, 48) || 'MyTweak';
+      .trim()
+      .split(/[^A-Za-z0-9]+/)
+      .filter(Boolean)
+      .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+      .join('')
+      .slice(0, 48);
+  }
+
+  // Minimal pure-JS ZIP writer (STORE method + CRC32) for single-click PR bundles.
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let i = 0; i < 256; i++) {
+      let c = i;
+      for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+      t[i] = c >>> 0;
+    }
+    return t;
+  })();
+
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  function buildZipBlob(entries) {
+    const enc = new TextEncoder();
+    const parts = [];
+    const central = [];
+    let offset = 0;
+
+    for (const entry of entries) {
+      const nameBytes = enc.encode(entry.path);
+      const data = entry.bytes;
+      const crc = crc32(data);
+
+      const lh = new ArrayBuffer(30);
+      const lv = new DataView(lh);
+      lv.setUint32(0, 0x04034b50, true);
+      lv.setUint16(4, 20, true);
+      lv.setUint16(6, 0x0800, true); // UTF-8
+      lv.setUint16(8, 0, true);      // STORE
+      lv.setUint16(10, 0, true);
+      lv.setUint16(12, 0x5c81, true);
+      lv.setUint32(14, crc, true);
+      lv.setUint32(18, data.length, true);
+      lv.setUint32(22, data.length, true);
+      lv.setUint16(26, nameBytes.length, true);
+      lv.setUint16(28, 0, true);
+
+      parts.push(new Uint8Array(lh), nameBytes, data);
+
+      const ch = new ArrayBuffer(46);
+      const cv = new DataView(ch);
+      cv.setUint32(0, 0x02014b50, true);
+      cv.setUint16(4, 20, true);
+      cv.setUint16(6, 20, true);
+      cv.setUint16(8, 0x0800, true);
+      cv.setUint16(10, 0, true);
+      cv.setUint16(12, 0, true);
+      cv.setUint16(14, 0x5c81, true);
+      cv.setUint32(16, crc, true);
+      cv.setUint32(20, data.length, true);
+      cv.setUint32(24, data.length, true);
+      cv.setUint16(28, nameBytes.length, true);
+      cv.setUint16(30, 0, true);
+      cv.setUint16(32, 0, true);
+      cv.setUint16(34, 0, true);
+      cv.setUint16(36, 0, true);
+      cv.setUint32(38, 0, true);
+      cv.setUint32(42, offset, true);
+
+      central.push(new Uint8Array(ch), nameBytes);
+      offset += 30 + nameBytes.length + data.length;
+    }
+
+    let cdSize = 0;
+    for (const c of central) cdSize += c.length;
+    const eocd = new ArrayBuffer(22);
+    const ev = new DataView(eocd);
+    ev.setUint32(0, 0x06054b50, true);
+    ev.setUint16(4, 0, true);
+    ev.setUint16(6, 0, true);
+    ev.setUint16(8, entries.length, true);
+    ev.setUint16(10, entries.length, true);
+    ev.setUint32(12, cdSize, true);
+    ev.setUint32(16, offset, true);
+    ev.setUint16(20, 0, true);
+
+    return new Blob([...parts, ...central, new Uint8Array(eocd)], { type: 'application/zip' });
+  }
+
+  function triggerDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = el('a', { href: url, download: filename });
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function flashButton(btn, label) {
+    const orig = btn.dataset.origLabel || btn.textContent;
+    btn.dataset.origLabel = orig;
+    btn.textContent = label;
+    setTimeout(() => { btn.textContent = orig; }, 1600);
   }
 
   function buildMedia(tweak, controls = false) {
@@ -131,9 +240,8 @@
       sec.hidden = sec.getAttribute('data-view') !== state.view;
     });
     document.querySelectorAll('[data-view-switch]').forEach((btn) => {
-      const target = btn.getAttribute('data-view-switch');
-      if (btn.classList.contains('nav-link') || btn.classList.contains('switch-btn')) {
-        btn.classList.toggle('is-active', target === state.view);
+      if (btn.classList.contains('nav-link')) {
+        btn.classList.toggle('is-active', btn.getAttribute('data-view-switch') === state.view);
       }
     });
     const anchor = document.getElementById(state.view === 'updates' ? 'updates' : 'browse');
@@ -184,17 +292,14 @@
 
     items.forEach((tweak) => {
       const pal = tweak.palette || 'stone';
-      const card = el('article', {
+      grid.appendChild(el('article', {
         className: 'app-card',
         tabindex: '0',
         role: 'button',
         'aria-label': tweak.name,
         onClick: () => openDetail(tweak.id),
         onKeydown: (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            openDetail(tweak.id);
-          }
+          if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openDetail(tweak.id); }
         },
       }, [
         el('div', { className: 'card-cover' }, [buildMedia(tweak, false)]),
@@ -209,23 +314,19 @@
             el('span', { className: 'card-arrow', textContent: '→' }),
           ]),
         ]),
-      ]);
-      grid.appendChild(card);
+      ]));
     });
   }
 
   function renderUpdates() {
     const feed = document.getElementById('updates-feed');
     feed.innerHTML = '';
-
     const entries = [];
     state.tweaks.forEach((t) => {
       const logs = Array.isArray(t.changelog) && t.changelog.length
         ? t.changelog
         : [{ version: t.version, date: t.date, notes: t.tagline }];
-      logs.forEach((log) => {
-        entries.push({ tweak: t, version: log.version, date: log.date, notes: log.notes });
-      });
+      logs.forEach((log) => entries.push({ tweak: t, version: log.version, date: log.date, notes: log.notes }));
     });
     entries.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
 
@@ -250,10 +351,7 @@
           ]),
           el('h3', { className: 'update-title', textContent: tweak.name }),
           el('p', { className: 'update-notes', textContent: notes }),
-          el('p', { className: 'shipped-by' }, [
-            'Shipped by ',
-            el('span', { textContent: tweak.author }),
-          ]),
+          el('p', { className: 'shipped-by' }, ['Shipped by ', el('span', { textContent: tweak.author })]),
         ]));
       });
       feed.appendChild(el('div', { className: 'month-group' }, [
@@ -282,10 +380,7 @@
       className: 'text-btn',
       textContent: 'Copy',
       onClick: () => {
-        navigator.clipboard?.writeText(installCmd).then(() => {
-          copyBtn.textContent = 'Copied';
-          setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1400);
-        });
+        navigator.clipboard?.writeText(installCmd).then(() => flashButton(copyBtn, 'Copied'));
       },
     });
 
@@ -306,20 +401,14 @@
     body.innerHTML = '';
     body.appendChild(el('div', { className: 'detail-content' }, [
       el('div', { className: 'detail-media' }, [buildMedia(tweak, true)]),
-      el('p', { className: 'shipped-by', style: 'margin:0 0 6px;' }, [
-        'Shipped by ',
-        el('span', { textContent: tweak.author }),
-      ]),
+      el('p', { className: 'shipped-by', style: 'margin:0 0 6px;' }, ['Shipped by ', el('span', { textContent: tweak.author })]),
       el('h2', { className: 'detail-title', id: 'detail-title', textContent: tweak.name }),
       el('p', { className: 'detail-tagline', textContent: tweak.tagline }),
       el('p', { className: 'detail-desc', textContent: tweak.description }),
       actions,
       el('details', { className: 'subtle-details' }, [
         el('summary', { textContent: 'How to install' }),
-        el('div', { className: 'install-box' }, [
-          el('code', { textContent: installCmd }),
-          copyBtn,
-        ]),
+        el('div', { className: 'install-box' }, [el('code', { textContent: installCmd }), copyBtn]),
       ]),
     ]));
 
@@ -347,7 +436,6 @@
     document.getElementById('media-preview-stage').innerHTML = '';
     document.getElementById('media-preview-wrap').hidden = true;
     document.getElementById('media-placeholder').hidden = false;
-    document.getElementById('download-media-btn').hidden = true;
     document.getElementById('media-error').hidden = true;
     refreshSubmission();
   }
@@ -356,14 +444,12 @@
     const errEl = document.getElementById('media-error');
     errEl.hidden = true;
     if (!file) return;
-
     const ext = (file.name.split('.').pop() || '').toLowerCase();
     if (!ALLOWED_MEDIA_EXTS.has(ext)) {
       errEl.textContent = 'Choose a PNG, JPG, WebP, GIF, MP4, or WebM file.';
       errEl.hidden = false;
       return;
     }
-
     const isVideo = ext === 'mp4' || ext === 'webm';
     const maxBytes = isVideo ? MAX_VIDEO_BYTES : MAX_IMAGE_BYTES;
     if (file.size > maxBytes) {
@@ -371,11 +457,9 @@
       errEl.hidden = false;
       return;
     }
-
     if (state.uploadedObjectUrl) URL.revokeObjectURL(state.uploadedObjectUrl);
     state.uploadedFile = file;
     state.uploadedObjectUrl = URL.createObjectURL(file);
-
     const stage = document.getElementById('media-preview-stage');
     stage.innerHTML = '';
     stage.appendChild(
@@ -383,77 +467,194 @@
         ? el('video', { src: state.uploadedObjectUrl, controls: true, muted: true, loop: true, playsinline: true })
         : el('img', { src: state.uploadedObjectUrl, alt: 'Preview' })
     );
-    document.getElementById('media-file-info').textContent =
-      `${file.name} · ${(file.size / 1048576).toFixed(2)} MB`;
+    document.getElementById('media-file-info').textContent = `${file.name} · ${(file.size / 1048576).toFixed(2)} MB`;
     document.getElementById('media-placeholder').hidden = true;
     document.getElementById('media-preview-wrap').hidden = false;
-    document.getElementById('download-media-btn').hidden = false;
     refreshSubmission();
   }
 
+  function handleSourceFiles(fileList) {
+    const errEl = document.getElementById('source-error');
+    errEl.hidden = true;
+    const rejected = [];
+    const added = [];
+    for (const file of Array.from(fileList || [])) {
+      const ext = (file.name.split('.').pop() || '').toLowerCase();
+      if (!ALLOWED_SOURCE_EXTS.has(ext)) {
+        rejected.push(file.name);
+        continue;
+      }
+      if (file.size > MAX_SOURCE_BYTES) {
+        rejected.push(`${file.name} (too large)`);
+        continue;
+      }
+      added.push(file);
+    }
+    if (added.length) {
+      const byName = new Map(state.sourceFiles.map((f) => [f.name, f]));
+      added.forEach((f) => byName.set(f.name, f));
+      state.sourceFiles = [...byName.values()];
+    }
+    if (rejected.length) {
+      errEl.textContent = `Skipped unsupported file(s): ${rejected.join(', ')}`;
+      errEl.hidden = false;
+    }
+    renderSourceList();
+    refreshSubmission();
+  }
+
+  function renderSourceList() {
+    const wrap = document.getElementById('source-list-wrap');
+    const ph = document.getElementById('source-placeholder');
+    const ul = document.getElementById('source-file-list');
+    const sum = document.getElementById('source-file-summary');
+    ul.innerHTML = '';
+    if (state.sourceFiles.length === 0) {
+      wrap.hidden = true;
+      ph.hidden = false;
+      return;
+    }
+    let total = 0;
+    state.sourceFiles.forEach((f) => {
+      total += f.size;
+      ul.appendChild(el('li', { textContent: f.name }));
+    });
+    sum.textContent = `${state.sourceFiles.length} file(s) · ${(total / 1024).toFixed(1)} KB`;
+    ph.hidden = true;
+    wrap.hidden = false;
+  }
+
   function buildSubmission() {
-    const fd = new FormData(document.getElementById('submit-form'));
+    const form = document.getElementById('submit-form');
+    const fd = new FormData(form);
     const name = String(fd.get('name') || '').trim();
-    const id = slugify(name) || 'my-tweak';
-    const headline = String(fd.get('headline') || name || 'New tweak').trim();
-    const author = String(fd.get('author') || 'yourname').trim();
-    const folder = folderify(fd.get('folder') || name);
+    const id = slugify(name);
+    const headline = String(fd.get('headline') || '').trim();
+    const author = String(fd.get('author') || '').trim();
+    const folderRaw = String(fd.get('folder') || '').trim();
+    const folder = folderRaw || folderify(name);
     const status = String(fd.get('status') || 'experimental');
-    const version = String(fd.get('version') || '1.0.0').trim();
+    const version = String(fd.get('version') || '').trim();
     const tagline = String(fd.get('tagline') || '').trim();
     const description = String(fd.get('description') || '').trim();
     const today = new Date().toISOString().slice(0, 10);
 
+    const errors = {};
+    if (!name || name.length < 2) errors.name = 'Enter a tweak name (2+ characters).';
+    else if (!/^[a-z0-9][a-z0-9-]{1,48}[a-z0-9]$/.test(id)) errors.name = 'Use letters or numbers (at least 3 characters).';
+    if (headline.length < 4 || headline.length > 48) errors.headline = 'Enter a short headline (4–48 characters).';
+    if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(author)) errors.author = 'Enter a valid GitHub username.';
+    if (!/^[A-Za-z0-9_-]+$/.test(folder)) errors.folder = 'Use letters, numbers, dashes, or underscores only.';
+    if (!/^[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.-]+)?$/.test(version)) errors.version = 'Use semantic version like 1.0.0.';
+    if (tagline.length < 8) errors.tagline = 'Write a short summary (8+ characters).';
+    if (description.length < 20) errors.description = 'Add a brief description (20+ characters).';
+
     let previewMedia = '';
     let mediaFileName = '';
-    if (state.uploadedFile) {
+    if (state.uploadedFile && id) {
       const ext = (state.uploadedFile.name.split('.').pop() || 'png').toLowerCase();
       mediaFileName = `${id}.${ext}`;
       previewMedia = `media/${mediaFileName}`;
     }
 
     const payload = {
-      id,
+      id: id || 'my-tweak',
       name: name || 'My Tweak',
-      headline,
+      headline: headline || 'New tweak',
       tagline,
       description,
-      author,
-      version,
+      author: author || 'yourname',
+      version: version || '1.0.0',
       date: today,
       tags: [status, 'community'],
       featured: false,
-      sourceFolder: `tweaks/${folder}`,
-      downloadUrl: `downloads/${id}.zip`,
+      sourceFolder: `tweaks/${folder || 'MyTweak'}`,
+      downloadUrl: `downloads/${id || 'my-tweak'}.zip`,
       previewMedia,
       palette: 'stone',
-      installNote: `diatweaks local add path\\to\\${id}.zip`,
-      changelog: [{ version, date: today, notes: 'Initial release.' }],
+      installNote: `diatweaks local add path\\to\\${id || 'my-tweak'}.zip`,
+      changelog: [{ version: version || '1.0.0', date: today, notes: 'Initial release.' }],
     };
 
-    return { payload, mediaFileName, folder };
+    return { payload, mediaFileName, folder: folder || 'MyTweak', errors };
+  }
+
+  function buildPrBody(payload, mediaFileName) {
+    return [
+      `## Tweak Submission: ${payload.name}`,
+      '',
+      `- **Status:** \`${payload.tags[0]}\``,
+      `- **Version:** \`${payload.version}\``,
+      `- **Author:** @${payload.author}`,
+      `- **Source folder:** \`${payload.sourceFolder}/\``,
+      `- **Preview:** ${mediaFileName ? `\`media/${mediaFileName}\`` : '_none_'}`,
+      '',
+      payload.tagline,
+      '',
+      payload.description,
+    ].join('\n');
   }
 
   function refreshSubmission() {
-    const { payload, mediaFileName, folder } = buildSubmission();
+    const { payload, mediaFileName, folder, errors } = buildSubmission();
     document.getElementById('generated-json').textContent = JSON.stringify(payload, null, 2);
 
     const list = document.getElementById('pr-checklist');
     list.innerHTML = '';
-    list.appendChild(document.createTextNode('Include these in your pull request against '));
-    list.appendChild(el('code', { textContent: STORE_BRANCH }));
-    list.appendChild(document.createTextNode(': '));
-    list.appendChild(el('code', { textContent: `tweaks/${folder}/` }));
-    list.appendChild(document.createTextNode(', '));
-    list.appendChild(el('code', { textContent: `catalog/tweaks/${payload.id}.json` }));
-    if (mediaFileName) {
-      list.appendChild(document.createTextNode(', and '));
-      list.appendChild(el('code', { textContent: `media/${mediaFileName}` }));
+    list.appendChild(el('strong', { textContent: 'Files included in your PR bundle:' }));
+    const ul = el('ul');
+    ul.appendChild(el('li', {}, [el('code', { textContent: `catalog/tweaks/${payload.id}.json` })]));
+    if (state.sourceFiles.length > 0) {
+      ul.appendChild(el('li', {}, [el('code', { textContent: `tweaks/${folder}/` }), ` (${state.sourceFiles.length} source file(s))`]));
+    } else {
+      ul.appendChild(el('li', {}, [el('code', { textContent: `tweaks/${folder}/` }), ' — add your source files above (or copy them in before opening the PR)']));
     }
-    list.appendChild(document.createTextNode('.'));
+    if (mediaFileName) {
+      ul.appendChild(el('li', {}, [el('code', { textContent: `media/${mediaFileName}` })]));
+    }
+    list.appendChild(ul);
+
+    // Show inline field errors only after user attempts submit/download.
+    document.querySelectorAll('[data-err]').forEach((errSpan) => {
+      const key = errSpan.getAttribute('data-err');
+      const msg = errors[key];
+      const field = errSpan.closest('.field');
+      if (state.showValidation && msg) {
+        errSpan.textContent = msg;
+        errSpan.hidden = false;
+        field?.classList.add('has-error');
+      } else {
+        errSpan.hidden = true;
+        field?.classList.remove('has-error');
+      }
+    });
+
+    const globalErr = document.getElementById('submit-global-error');
+    const errCount = Object.keys(errors).length;
+    if (state.showValidation && errCount > 0) {
+      globalErr.textContent = `Please fix ${errCount} highlighted field(s) before downloading.`;
+      globalErr.hidden = false;
+    } else {
+      globalErr.hidden = true;
+    }
+  }
+
+  function validateOrFocus() {
+    state.showValidation = true;
+    refreshSubmission();
+    const { errors } = buildSubmission();
+    const firstKey = Object.keys(errors)[0];
+    if (firstKey) {
+      const input = document.querySelector(`#submit-form [name="${firstKey}"]`);
+      input?.focus();
+      input?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return false;
+    }
+    return true;
   }
 
   function openSubmit() {
+    state.showValidation = false;
     refreshSubmission();
     document.getElementById('submit-modal').hidden = false;
     document.body.style.overflow = 'hidden';
@@ -495,21 +696,39 @@
       }
     });
 
-    const dz = document.getElementById('media-dropzone');
-    const fi = document.getElementById('media-file-input');
-    dz.addEventListener('click', (e) => {
-      if (e.target.closest('#media-remove-btn')) return;
-      fi.click();
-    });
-    dz.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fi.click(); }
-    });
-    fi.addEventListener('change', (e) => handleSelectedMedia(e.target.files?.[0]));
-    dz.addEventListener('dragover', (e) => { e.preventDefault(); dz.classList.add('is-dragover'); });
-    dz.addEventListener('dragleave', () => dz.classList.remove('is-dragover'));
-    dz.addEventListener('drop', (e) => {
+    // Source files dropzone
+    const sdz = document.getElementById('source-dropzone');
+    const sfi = document.getElementById('source-file-input');
+    sdz.addEventListener('click', (e) => { if (!e.target.closest('#source-clear-btn')) sfi.click(); });
+    sdz.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sfi.click(); } });
+    sfi.addEventListener('change', (e) => handleSourceFiles(e.target.files));
+    sdz.addEventListener('dragover', (e) => { e.preventDefault(); sdz.classList.add('is-dragover'); });
+    sdz.addEventListener('dragleave', () => sdz.classList.remove('is-dragover'));
+    sdz.addEventListener('drop', (e) => {
       e.preventDefault();
-      dz.classList.remove('is-dragover');
+      sdz.classList.remove('is-dragover');
+      handleSourceFiles(e.dataTransfer?.files);
+    });
+    document.getElementById('source-clear-btn').addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.sourceFiles = [];
+      sfi.value = '';
+      document.getElementById('source-error').hidden = true;
+      renderSourceList();
+      refreshSubmission();
+    });
+
+    // Media dropzone
+    const mdz = document.getElementById('media-dropzone');
+    const mfi = document.getElementById('media-file-input');
+    mdz.addEventListener('click', (e) => { if (!e.target.closest('#media-remove-btn')) mfi.click(); });
+    mdz.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); mfi.click(); } });
+    mfi.addEventListener('change', (e) => handleSelectedMedia(e.target.files?.[0]));
+    mdz.addEventListener('dragover', (e) => { e.preventDefault(); mdz.classList.add('is-dragover'); });
+    mdz.addEventListener('dragleave', () => mdz.classList.remove('is-dragover'));
+    mdz.addEventListener('drop', (e) => {
+      e.preventDefault();
+      mdz.classList.remove('is-dragover');
       handleSelectedMedia(e.dataTransfer?.files?.[0]);
     });
     document.getElementById('media-remove-btn').addEventListener('click', (e) => {
@@ -517,27 +736,54 @@
       clearUploadedMedia();
     });
 
+    // Auto-fill folder name from tweak name until user edits folder directly.
+    const nameInput = document.querySelector('#submit-form input[name="name"]');
+    const folderInput = document.querySelector('#submit-form input[name="folder"]');
+    folderInput.addEventListener('input', () => { state.folderManuallyEdited = Boolean(folderInput.value.trim()); });
+    nameInput.addEventListener('input', () => {
+      if (!state.folderManuallyEdited) folderInput.value = folderify(nameInput.value);
+    });
+
     document.getElementById('submit-form').addEventListener('input', refreshSubmission);
     document.getElementById('submit-form').addEventListener('change', refreshSubmission);
 
-    document.getElementById('download-json-btn').addEventListener('click', () => {
-      const { payload } = buildSubmission();
-      const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = el('a', { href: url, download: `${payload.id}.json` });
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
+    document.getElementById('download-bundle-btn').addEventListener('click', async () => {
+      if (!validateOrFocus()) return;
+      const btn = document.getElementById('download-bundle-btn');
+      const { payload, mediaFileName, folder } = buildSubmission();
+      const enc = new TextEncoder();
+      const entries = [
+        { path: `catalog/tweaks/${payload.id}.json`, bytes: enc.encode(`${JSON.stringify(payload, null, 2)}\n`) },
+      ];
+      if (state.uploadedFile && mediaFileName) {
+        const buf = await state.uploadedFile.arrayBuffer();
+        entries.push({ path: `media/${mediaFileName}`, bytes: new Uint8Array(buf) });
+      }
+      for (const f of state.sourceFiles) {
+        const buf = await f.arrayBuffer();
+        entries.push({ path: `tweaks/${folder}/${f.name}`, bytes: new Uint8Array(buf) });
+      }
+      const zip = buildZipBlob(entries);
+      triggerDownload(zip, `pr-${payload.id}.zip`);
+      flashButton(btn, `Saved pr-${payload.id}.zip`);
     });
 
-    document.getElementById('download-media-btn').addEventListener('click', () => {
-      if (!state.uploadedFile || !state.uploadedObjectUrl) return;
-      const { mediaFileName } = buildSubmission();
-      const a = el('a', { href: state.uploadedObjectUrl, download: mediaFileName || state.uploadedFile.name });
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
+    document.getElementById('download-json-btn').addEventListener('click', () => {
+      if (!validateOrFocus()) return;
+      const btn = document.getElementById('download-json-btn');
+      const { payload } = buildSubmission();
+      const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], { type: 'application/json' });
+      triggerDownload(blob, `${payload.id}.json`);
+      flashButton(btn, `Saved ${payload.id}.json`);
+    });
+
+    document.getElementById('copy-pr-body-btn').addEventListener('click', () => {
+      if (!validateOrFocus()) return;
+      const btn = document.getElementById('copy-pr-body-btn');
+      const { payload, mediaFileName } = buildSubmission();
+      navigator.clipboard?.writeText(buildPrBody(payload, mediaFileName)).then(() => {
+        flashButton(btn, 'Copied PR text');
+      });
     });
   }
 

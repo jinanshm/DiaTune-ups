@@ -167,13 +167,82 @@
       <div class="submit-content">
         <h2 class="submit-title" id="submit-title">Share your tweak.</h2>
         <p class="submit-lead">
-          For security, every tweak is reviewed directly in this repository. External download
-          or image links are not accepted — attach your preview and include your source folder in the PR.
+          Everything is reviewed in the open in this repository — no external downloads or links.
+          Fill this out to generate one ready-to-drop pull request bundle.
         </p>
 
+        <div class="step-label">1. Details &amp; files</div>
+
         <form id="submit-form" class="submit-form" novalidate>
+          <div class="form-grid">
+            <label class="field">
+              <span class="field-label">Tweak name</span>
+              <input name="name" required maxlength="64" placeholder="Winter Glow" />
+              <span class="field-error" data-err="name" hidden></span>
+            </label>
+            <label class="field">
+              <span class="field-label">Card headline (2–4 words)</span>
+              <input name="headline" required maxlength="48" placeholder="Soft light for tabs" />
+              <span class="field-error" data-err="headline" hidden></span>
+            </label>
+            <label class="field">
+              <span class="field-label">GitHub username</span>
+              <input name="author" required placeholder="yourname" />
+              <span class="field-error" data-err="author" hidden></span>
+            </label>
+            <label class="field">
+              <span class="field-label">Source folder name</span>
+              <input name="folder" required placeholder="WinterGlow" />
+              <span class="field-error" data-err="folder" hidden></span>
+            </label>
+            <label class="field">
+              <span class="field-label">Status</span>
+              <select name="status">
+                <option value="stable">Stable</option>
+                <option value="beta">Beta</option>
+                <option value="experimental" selected>Experimental</option>
+              </select>
+            </label>
+            <label class="field">
+              <span class="field-label">Version</span>
+              <input name="version" required value="1.0.0" placeholder="1.0.0" />
+              <span class="field-error" data-err="version" hidden></span>
+            </label>
+          </div>
+
+          <label class="field">
+            <span class="field-label">One-line summary</span>
+            <input name="tagline" required maxlength="140" placeholder="A calm sentence explaining what it adds." />
+            <span class="field-error" data-err="tagline" hidden></span>
+          </label>
+
+          <label class="field">
+            <span class="field-label">Description</span>
+            <textarea name="description" rows="3" required maxlength="2000" placeholder="What it does, any shortcuts, and what to expect after installing."></textarea>
+            <span class="field-error" data-err="description" hidden></span>
+          </label>
+
           <div class="field">
-            <span class="field-label">Screenshot or short video</span>
+            <span class="field-label">Source files <span class="field-optional">(required for the PR)</span></span>
+            <div class="dropzone dropzone-compact" id="source-dropzone" tabindex="0" role="button" aria-label="Add source files">
+              <input type="file" id="source-file-input" multiple accept=".cpp,.cc,.c,.h,.hpp,.def,.rc,.md,.txt,.json" hidden />
+              <div id="source-placeholder">
+                <p class="dropzone-title">Drop source files here, or click to add</p>
+                <p class="dropzone-hint">.cpp, .h, .hpp, .def, .rc, .md, .txt, .json (no compiled binaries)</p>
+              </div>
+              <div id="source-list-wrap" hidden>
+                <ul class="source-file-list" id="source-file-list"></ul>
+                <div class="dropzone-filebar">
+                  <span class="mono-meta" id="source-file-summary"></span>
+                  <button type="button" class="text-btn" id="source-clear-btn">Clear</button>
+                </div>
+              </div>
+            </div>
+            <p class="field-error" id="source-error" hidden></p>
+          </div>
+
+          <div class="field">
+            <span class="field-label">Screenshot or short video <span class="field-optional">(optional)</span></span>
             <div class="dropzone" id="media-dropzone" tabindex="0" role="button" aria-label="Upload screenshot or video">
               <input type="file" id="media-file-input" accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm" hidden />
               <div id="media-placeholder">
@@ -190,55 +259,30 @@
             </div>
             <p class="field-error" id="media-error" hidden></p>
           </div>
-
-          <div class="form-grid">
-            <label class="field">
-              <span class="field-label">Tweak name</span>
-              <input name="name" required maxlength="64" placeholder="Holiday Season" />
-            </label>
-            <label class="field">
-              <span class="field-label">Card headline (2–4 words)</span>
-              <input name="headline" required maxlength="48" placeholder="Snowfall for your tab" />
-            </label>
-            <label class="field">
-              <span class="field-label">GitHub username</span>
-              <input name="author" required placeholder="yourname" />
-            </label>
-            <label class="field">
-              <span class="field-label">Source folder name</span>
-              <input name="folder" required placeholder="MyTweak" />
-            </label>
-            <label class="field">
-              <span class="field-label">Status</span>
-              <select name="status">
-                <option value="stable">Stable</option>
-                <option value="beta">Beta</option>
-                <option value="experimental" selected>Experimental</option>
-              </select>
-            </label>
-            <label class="field">
-              <span class="field-label">Version</span>
-              <input name="version" required value="1.0.0" placeholder="1.0.0" />
-            </label>
-          </div>
-
-          <label class="field">
-            <span class="field-label">One-line summary</span>
-            <input name="tagline" required maxlength="140" placeholder="A calm sentence explaining what it adds." />
-          </label>
-
-          <label class="field">
-            <span class="field-label">Description</span>
-            <textarea name="description" rows="3" required maxlength="2000" placeholder="What it does, any shortcuts, and what to expect after installing."></textarea>
-          </label>
         </form>
 
-        <div class="pr-checklist" id="pr-checklist"></div>
+        <div class="flow-divider"></div>
 
+        <div class="step-label">2. Download your PR bundle</div>
+        <div class="pr-checklist" id="pr-checklist"></div>
+        <p class="field-error" id="submit-global-error" hidden></p>
         <div class="submit-actions">
-          <button type="button" class="btn-pill" id="download-json-btn">Save entry file</button>
-          <button type="button" class="btn-pill-outline" id="download-media-btn" hidden>Save preview file</button>
-          <a class="btn-pill-outline" id="open-pr-link" href="https://github.com/jinanshm/DiaTune-ups/upload/gh-pages" target="_blank" rel="noopener">Open PR on GitHub</a>
+          <button type="button" class="btn-pill" id="download-bundle-btn">Download PR bundle (.zip)</button>
+          <button type="button" class="btn-pill-outline" id="copy-pr-body-btn">Copy PR description</button>
+          <button type="button" class="btn-pill-outline" id="download-json-btn">Entry file only</button>
+        </div>
+
+        <div class="flow-divider"></div>
+
+        <div class="step-label">3. Open the pull request</div>
+        <ol class="flow-steps">
+          <li>Unzip the downloaded bundle into your fork of this repository (or a new branch if you're the maintainer) so every file lands in the right folder automatically.</li>
+          <li>Commit and push, then open a pull request targeting <code>gh-pages</code> using the copied description.</li>
+          <li>External submissions wait for manual review and notify <strong>@jinanshm</strong>; maintainer PRs auto-merge after checks pass.</li>
+        </ol>
+        <div class="submit-actions">
+          <a class="btn-pill-outline" href="https://github.com/jinanshm/DiaTune-ups/fork" target="_blank" rel="noopener">Fork repository</a>
+          <a class="btn-pill-outline" href="https://github.com/jinanshm/DiaTune-ups/compare" target="_blank" rel="noopener" id="open-pr-link">Open pull request</a>
         </div>
 
         <details class="subtle-details">
