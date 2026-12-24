@@ -1,0 +1,29 @@
+name: Validate Tweak Submission
+
+on:
+  pull_request:
+    branches: [ gh-pages ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate Catalog JSON
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout PR
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Validate tweak entries
+        run: python3 scripts/validate_catalog.py
+
+      - name: Dry-run catalog build
+        run: python3 scripts/build_catalog.py --dry-run

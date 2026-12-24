@@ -1,0 +1,35 @@
+{
+  "id": "sidebar-library",
+  "issue": 2,
+  "name": "Sidebar Library",
+  "tagline": "Tasks, Easels, Media, Downloads, and Archive in a quiet sidebar drawer.",
+  "description": "Adds a modular Library drawer directly beside your current page (Ctrl+Shift+L) with five configurable sub-tweaks: the main Library drawer, recent downloads hover previews, dust dissolve animations when hiding or clearing items, a local recoverable Tasks list, and visual Easels boards with shapes, text, drawings, and images stored under %LOCALAPPDATA%\\DiaTweaks\\library.",
+  "author": "jinanshm",
+  "authorUrl": "https://github.com/jinanshm",
+  "version": "1.0.0",
+  "date": "2026-12-24",
+  "abiVersion": 1,
+  "format": "source",
+  "tags": ["beta", "official", "sidebar", "productivity"],
+  "featured": false,
+  "downloadUrl": "https://github.com/jinanshm/DiaTune-ups/tree/master/tweaks/SidebarLibrary",
+  "sourceUrl": "https://github.com/jinanshm/DiaTune-ups/tree/master/tweaks/SidebarLibrary",
+  "previewImage": "",
+  "palette": "lavender",
+  "patchKeys": [
+    "sidebarLibrary",
+    "sidebarLibraryRecent",
+    "sidebarLibraryDust",
+    "tasks",
+    "easels"
+  ],
+  "installNote": "diatweaks local add tweaks\\SidebarLibrary",
+  "requirements": "Dia on Windows 11 · DiaTweaks ABI v1 · MSVC C++ Build Tools",
+  "changelog": [
+    {
+      "version": "1.0.0",
+      "date": "2026-12-24",
+      "notes": "Modular Windows port with Tasks, Easels, Media, Downloads, and Archive tabs plus optional dust dissolve effect."
+    }
+  ]
+}

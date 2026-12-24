@@ -1,0 +1,82 @@
+name: Build & Deploy Local Tweaks Store
+
+on:
+  push:
+    branches: [ gh-pages ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build Catalog & Site
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout gh-pages
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Validate tweak entries
+        run: python3 scripts/validate_catalog.py
+
+      - name: Build catalog index
+        run: python3 scripts/build_catalog.py
+
+      - name: Stage static site
+        run: |
+          rm -rf _site
+          mkdir -p _site/catalog _site/fonts
+          cp index.html styles.css app.js .nojekyll _site/
+          cp catalog/index.json catalog/schema.json _site/catalog/
+          cp -r catalog/tweaks catalog/examples _site/catalog/
+          cp fonts/README.md _site/fonts/README.md
+
+      - name: Inject licensed font stylesheet URL (optional secret)
+        env:
+          FONTS_CSS_URL: ${{ secrets.FONTS_CSS_URL }}
+        run: |
+          if [ -z "$FONTS_CSS_URL" ]; then
+            echo "No FONTS_CSS_URL secret set; using declared font stacks with fallbacks."
+            exit 0
+          fi
+          python3 -c '
+          import html, os
+          url = os.environ["FONTS_CSS_URL"].strip()
+          if not url.startswith("https://"):
+              raise SystemExit("FONTS_CSS_URL must start with https://")
+          p = "_site/index.html"
+          txt = open(p, encoding="utf-8").read()
+          tag = f"<link id=\"licensed-fonts-stylesheet\" rel=\"stylesheet\" href=\"{html.escape(url, quote=True)}\" />"
+          txt = txt.replace("<!-- LICENSED_FONTS_SLOT -->", tag)
+          open(p, "w", encoding="utf-8").write(txt)
+          '
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

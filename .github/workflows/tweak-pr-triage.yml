@@ -1,0 +1,35 @@
+name: Tweak PR Triage & Auto-Merge
+
+on:
+  pull_request_target:
+    branches: [ gh-pages ]
+    types: [ opened, reopened, synchronize, ready_for_review ]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: write
+
+jobs:
+  triage:
+    name: Triage Submission PR
+    runs-on: ubuntu-latest
+
+    steps:
+      # Security: checkout ONLY the trusted base branch (gh-pages), never untrusted PR code.
+      - name: Checkout trusted base branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Triage PR (auto-merge owner / notify for external)
+        env:
+          GITHUB_TOKEN: ${{ secrets.STORE_BOT_TOKEN || secrets.GITHUB_TOKEN }}
+          SUBMISSION_WEBHOOK_URL: ${{ secrets.SUBMISSION_WEBHOOK_URL }}
+        run: python3 scripts/triage_pr.py
