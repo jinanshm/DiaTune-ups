@@ -3,3 +3,9 @@ __pycache__/
 _site/
 .DS_Store
 Thumbs.db
+# Never commit commercial font files or local font previews
+local-fonts/
+*.woff
+*.woff2
+*.otf
+*.ttf

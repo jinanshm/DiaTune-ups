@@ -10,17 +10,32 @@
   const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
   const MAX_VIDEO_BYTES = 25 * 1024 * 1024;
 
-  // Optional private stylesheet hook for licensed fonts (see fonts/README.md).
-  try {
-    const custom = localStorage.getItem('diatweaks-fonts-css');
-    if (custom && custom.startsWith('https://') && !document.getElementById('licensed-fonts-stylesheet')) {
+  // Load licensed fonts securely:
+  // - Production: injected at deploy time via FONTS_CSS_URL secret (never committed).
+  // - Custom override: localStorage.setItem('diatweaks-fonts-css', 'https://...').
+  // - Localhost preview only: auto-loads gitignored ./local-fonts/fonts.css if present.
+  (function loadLicensedFonts() {
+    if (document.getElementById('licensed-fonts-stylesheet')) return;
+    const attach = (href) => {
       const link = document.createElement('link');
       link.id = 'licensed-fonts-stylesheet';
       link.rel = 'stylesheet';
-      link.href = custom;
+      link.href = href;
       document.head.appendChild(link);
+    };
+    try {
+      const custom = localStorage.getItem('diatweaks-fonts-css');
+      if (custom && custom.startsWith('https://')) {
+        attach(custom);
+        return;
+      }
+    } catch (_) {}
+    if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+      fetch('local-fonts/fonts.css', { method: 'HEAD' })
+        .then((r) => { if (r.ok) attach('local-fonts/fonts.css'); })
+        .catch(() => {});
     }
-  } catch (_) {}
+  })();
 
   const state = {
     tweaks: [],

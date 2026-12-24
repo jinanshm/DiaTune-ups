@@ -12,7 +12,7 @@
   "featured": false,
   "sourceFolder": "tweaks/SidebarLibrary",
   "downloadUrl": "downloads/sidebar-library.zip",
-  "previewMedia": "",
+  "previewMedia": "media/sidebar-library.jpg",
   "palette": "mist",
   "installNote": "diatweaks local add path\\to\\sidebar-library.zip",
   "changelog": [
