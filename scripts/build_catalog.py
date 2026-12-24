@@ -18,6 +18,19 @@ DOWNLOADS_DIR = ROOT / "downloads"
 OUT_PATH = ROOT / "catalog" / "index.json"
 
 
+PREBUILT_DIR = ROOT / "prebuilt"
+IGNORED_SUFFIXES = {".obj", ".exp", ".lib", ".pdb", ".ilk"}
+
+
+def _is_build_artifact(file_path: Path) -> bool:
+    name = file_path.name.lower()
+    if file_path.suffix.lower() in IGNORED_SUFFIXES:
+        return True
+    if ".dll.old" in name or ".new." in name:
+        return True
+    return False
+
+
 def package_source_folder(entry: dict) -> None:
     folder_rel = entry.get("sourceFolder")
     if not folder_rel:
@@ -29,12 +42,32 @@ def package_source_folder(entry: dict) -> None:
     DOWNLOADS_DIR.mkdir(parents=True, exist_ok=True)
     zip_path = DOWNLOADS_DIR / f"{entry['id']}.zip"
     top_name = src.name
+    added: set[str] = set()
+
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for file_path in sorted(p for p in src.rglob("*") if p.is_file()):
-            rel = file_path.relative_to(src)
-            info = zipfile.ZipInfo(f"{top_name}/{rel.as_posix()}", date_time=(2026, 1, 1, 0, 0, 0))
+            if _is_build_artifact(file_path):
+                continue
+            rel = file_path.relative_to(src).as_posix()
+            arcname = f"{top_name}/{rel}"
+            info = zipfile.ZipInfo(arcname, date_time=(2026, 1, 1, 0, 0, 0))
             info.compress_type = zipfile.ZIP_DEFLATED
             zf.writestr(info, file_path.read_bytes())
+            added.add(arcname)
+
+        prebuilt = (PREBUILT_DIR / top_name).resolve()
+        if prebuilt.exists() and prebuilt.is_dir() and ROOT.resolve() in prebuilt.parents:
+            for file_path in sorted(p for p in prebuilt.rglob("*") if p.is_file()):
+                if _is_build_artifact(file_path):
+                    continue
+                rel = file_path.relative_to(prebuilt).as_posix()
+                arcname = f"{top_name}/{rel}"
+                if arcname in added:
+                    continue
+                info = zipfile.ZipInfo(arcname, date_time=(2026, 1, 1, 0, 0, 0))
+                info.compress_type = zipfile.ZIP_DEFLATED
+                zf.writestr(info, file_path.read_bytes())
+                added.add(arcname)
 
 
 def main() -> int:

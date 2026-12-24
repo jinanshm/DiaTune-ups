@@ -2853,8 +2853,23 @@ static void KeepOverlaySandwiched(HWND mainHwnd) {
     SetWindowPos(g_overlay, insertAfter, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
-// Fast check: is mainHwnd completely covered by a non-transparent window above it?
+// Fast check: is mainHwnd completely covered by a non-transparent window above it,
+// or is a same-process Settings window overlapping it?
 static bool IsMainWindowFullyOccluded(HWND mainHwnd, const RECT& clientScreen) {
+    DWORD selfPid = GetCurrentProcessId();
+    // Always hide if a same-process "Settings" window overlaps mainHwnd's client area.
+    for (HWND h = FindWindowExW(nullptr, nullptr, L"WinUIDesktopWin32WindowClass", L"Settings");
+         h; h = FindWindowExW(nullptr, h, L"WinUIDesktopWin32WindowClass", L"Settings")) {
+        if (h == g_overlay || h == mainHwnd || !IsWindowVisible(h) || IsIconic(h) || IsWindowCloaked(h)) continue;
+        DWORD wpid = 0;
+        GetWindowThreadProcessId(h, &wpid);
+        if (wpid != selfPid) continue;
+        RECT r{}, inter{};
+        if (GetWindowRect(h, &r) && IntersectRect(&inter, &r, &clientScreen) &&
+            (inter.right - inter.left) >= 100 && (inter.bottom - inter.top) >= 100) {
+            return true;
+        }
+    }
     if (GetForegroundWindow() == mainHwnd) return false;
     RECT target = clientScreen;
     int tw = target.right - target.left, th = target.bottom - target.top;
@@ -3228,8 +3243,8 @@ static bool HasVisibleBackground(mux::FrameworkElement const& fe) {
 }
 
 static void CollectPopupRectsFromElement(mux::FrameworkElement const& rootEl, HWND mainHwnd, double clientWcss, double clientHcss,
-                                         std::vector<RectF>& outRects, bool& outHideAll, int depth, int& visited) {
-    if (!rootEl || depth > 5 || visited > 48 || outHideAll) return;
+                                         std::vector<RectF>& outRects, bool& outHideAll, int depth, int& visited, std::string* outReason) {
+    if (!rootEl || depth > 16 || visited > 256 || outHideAll) return;
     visited++;
     try {
         if (rootEl.Visibility() != mux::Visibility::Visible) return;
@@ -3240,7 +3255,9 @@ static void CollectPopupRectsFromElement(mux::FrameworkElement const& rootEl, HW
         if (!TryGetElementBounds(rootEl, x, y, w, h) && !TryGetElementBoundsPeer(rootEl, mainHwnd, x, y, w, h)) return;
         if (w < 20 || h < 20) return;
 
-        bool isDialog = cls.find(L"ContentDialog") != std::wstring::npos;
+        bool isDialog = cls.find(L"ContentDialog") != std::wstring::npos ||
+                        cls.find(L"NavigationView") != std::wstring::npos ||
+                        cls.find(L"Settings") != std::wstring::npos;
         bool isMenuPresenter = cls.find(L"MenuFlyoutPresenter") != std::wstring::npos ||
                                cls.find(L"FlyoutPresenter") != std::wstring::npos ||
                                cls.find(L"CommandBarFlyout") != std::wstring::npos ||
@@ -3249,6 +3266,11 @@ static void CollectPopupRectsFromElement(mux::FrameworkElement const& rootEl, HW
 
         if (isDialog) {
             outHideAll = true;
+            if (outReason) {
+                char buf[160]{};
+                snprintf(buf, sizeof(buf), "popup-dialog %.0fx%.0f", w, h);
+                *outReason = buf;
+            }
             return;
         }
 
@@ -3256,18 +3278,28 @@ static void CollectPopupRectsFromElement(mux::FrameworkElement const& rootEl, HW
         if (fullWindow) {
             if (HasVisibleBackground(rootEl)) {
                 outHideAll = true;
+                if (outReason) *outReason = "popup-fullwindow";
                 return;
             }
             int count = muxm::VisualTreeHelper::GetChildrenCount(rootEl);
-            for (int i = 0; i < count && visited <= 48 && !outHideAll; ++i) {
+            for (int i = 0; i < count && visited <= 256 && !outHideAll; ++i) {
                 if (auto ch = muxm::VisualTreeHelper::GetChild(rootEl, i).try_as<mux::FrameworkElement>()) {
-                    CollectPopupRectsFromElement(ch, mainHwnd, clientWcss, clientHcss, outRects, outHideAll, depth + 1, visited);
+                    CollectPopupRectsFromElement(ch, mainHwnd, clientWcss, clientHcss, outRects, outHideAll, depth + 1, visited, outReason);
                 }
             }
             return;
         }
 
         if (isMenuPresenter || HasVisibleBackground(rootEl)) {
+            if (w >= 380 && h >= 280) {
+                outHideAll = true;
+                if (outReason) {
+                    char buf[160]{};
+                    snprintf(buf, sizeof(buf), "popup-large %.0f,%.0f %.0fx%.0f", x, y, w, h);
+                    *outReason = buf;
+                }
+                return;
+            }
             // Subtle shadow margin so snow never overlaps a menu's drop shadow.
             outRects.push_back({x - 6, y - 6, w + 12, h + 16});
             return;
@@ -3275,9 +3307,9 @@ static void CollectPopupRectsFromElement(mux::FrameworkElement const& rootEl, HW
 
         size_t before = outRects.size();
         int count = muxm::VisualTreeHelper::GetChildrenCount(rootEl);
-        for (int i = 0; i < count && visited <= 48 && !outHideAll; ++i) {
+        for (int i = 0; i < count && visited <= 256 && !outHideAll; ++i) {
             if (auto ch = muxm::VisualTreeHelper::GetChild(rootEl, i).try_as<mux::FrameworkElement>()) {
-                CollectPopupRectsFromElement(ch, mainHwnd, clientWcss, clientHcss, outRects, outHideAll, depth + 1, visited);
+                CollectPopupRectsFromElement(ch, mainHwnd, clientWcss, clientHcss, outRects, outHideAll, depth + 1, visited, outReason);
             }
         }
         if (depth == 0 && !outHideAll && outRects.size() == before) {
@@ -3286,7 +3318,71 @@ static void CollectPopupRectsFromElement(mux::FrameworkElement const& rootEl, HW
     } catch (...) {}
 }
 
-static void RefreshPopups(mux::XamlRoot const& xamlRoot, HWND mainHwnd, std::vector<RectF>& outRects, bool& outHideAll) {
+static bool IsSameOrDescendant(mux::DependencyObject el, mux::DependencyObject const& ancestor) {
+    if (!el || !ancestor) return false;
+    try {
+        for (int depth = 0; el && depth < 48; ++depth) {
+            if (el == ancestor) return true;
+            el = muxm::VisualTreeHelper::GetParent(el);
+        }
+    } catch (...) {}
+    return false;
+}
+
+// Detect any in-tree modal overlay (like Dia's Settings dialog) drawn above CommandBarCard
+// inside the same XamlRoot, even when it is NOT a Popup and regardless of nesting depth.
+static void CheckCardCoveredByInTreeOverlay(mux::XamlRoot const& xamlRoot, mux::FrameworkElement const& card,
+                                          double cx, double cy, double cw, double ch, HWND mainHwnd,
+                                          std::vector<RectF>& outRects, bool& outHideAll, std::string* outReason) {
+    if (outHideAll || !xamlRoot || !card || cw < 40 || ch < 20) return;
+    try {
+        auto rootContent = xamlRoot.Content();
+        if (!rootContent) return;
+        wf::Point probe{static_cast<float>(cx + cw * 0.5), static_cast<float>(cy + ch * 0.5)};
+        auto hits = muxm::VisualTreeHelper::FindElementsInHostCoordinates(probe, rootContent);
+        if (!hits) return;
+
+        for (auto const& ui : hits) {
+            if (!ui) continue;
+            if (ui == card) break; // Reached the chatbox itself; everything after is behind it.
+            if (IsSameOrDescendant(ui, card)) continue; // Inside the chatbox (TextBox/buttons).
+            if (IsSameOrDescendant(card, ui)) continue; // Ancestor wrapper containing the chatbox.
+
+            auto fe = ui.try_as<mux::FrameworkElement>();
+            if (!fe) continue;
+            if (fe.Visibility() != mux::Visibility::Visible) continue;
+            if (fe.Opacity() <= 0.1) continue;
+
+            std::wstring cls = std::wstring(winrt::get_class_name(fe));
+            if (cls.find(L"ToolTip") != std::wstring::npos) continue;
+
+            double x = 0, y = 0, w = 0, h = 0;
+            if (!TryGetElementBounds(fe, x, y, w, h) && !TryGetElementBoundsPeer(fe, mainHwnd, x, y, w, h)) continue;
+            if (w < 120 || h < 120) continue;
+
+            bool isModalType = cls.find(L"ContentDialog") != std::wstring::npos ||
+                               cls.find(L"NavigationView") != std::wstring::npos ||
+                               cls.find(L"Settings") != std::wstring::npos;
+            if (!isModalType && !HasVisibleBackground(fe)) continue;
+
+            if (isModalType || (w >= 260 && h >= 220)) {
+                outHideAll = true;
+                if (outReason) {
+                    std::string clsA;
+                    for (wchar_t c : cls) clsA.push_back((c >= 32 && c < 127) ? static_cast<char>(c) : '?');
+                    char buf[200]{};
+                    snprintf(buf, sizeof(buf), "hit-modal %s %.0f,%.0f %.0fx%.0f", clsA.c_str(), x, y, w, h);
+                    *outReason = buf;
+                }
+                return;
+            }
+            outRects.push_back({x - 6, y - 6, w + 12, h + 16});
+        }
+    } catch (...) {}
+}
+
+static void RefreshPopups(mux::XamlRoot const& xamlRoot, HWND mainHwnd, std::vector<RectF>& outRects, bool& outHideAll,
+                          std::string* outReason = nullptr) {
     outRects.clear();
     outHideAll = false;
     if (!xamlRoot || !mainHwnd || !IsWindow(mainHwnd)) return;
@@ -3308,7 +3404,7 @@ static void RefreshPopups(mux::XamlRoot const& xamlRoot, HWND mainHwnd, std::vec
             auto child = pop.Child().try_as<mux::FrameworkElement>();
             if (!child) continue;
             int visited = 0;
-            CollectPopupRectsFromElement(child, mainHwnd, clientWcss, clientHcss, outRects, outHideAll, 0, visited);
+            CollectPopupRectsFromElement(child, mainHwnd, clientWcss, clientHcss, outRects, outHideAll, 0, visited, outReason);
         }
     } catch (...) {}
 }
@@ -3414,12 +3510,23 @@ static void RefreshCardAndPopupsFast() {
 
     std::vector<RectF> rects;
     bool hideAll = false;
-    if (auto root = g_xamlRootRef.get()) {
-        RefreshPopups(root, mainHwnd, rects, hideAll);
+    std::string reason;
+    auto root = g_xamlRootRef.get();
+    if (root) {
+        RefreshPopups(root, mainHwnd, rects, hideAll, &reason);
+        if (!hideAll && haveCard) {
+            if (auto card = g_cardRef.get()) {
+                CheckCardCoveredByInTreeOverlay(root, card, cx, cy, cw, ch, mainHwnd, rects, hideAll, &reason);
+            }
+        }
+    }
+
+    if (hideAll) {
+        HideOverlayNow();
     }
 
     std::string pLog;
-    if (hideAll) pLog = "hideAll";
+    if (hideAll) pLog = reason.empty() ? "hideAll" : ("hideAll (" + reason + ")");
     else if (!rects.empty()) {
         char buf[128]{};
         snprintf(buf, sizeof(buf), "count=%zu first=%.0f,%.0f %.0fx%.0f", rects.size(), rects[0].x, rects[0].y, rects[0].w, rects[0].h);
@@ -3432,13 +3539,17 @@ static void RefreshCardAndPopupsFast() {
         }
     }
 
-    std::lock_guard<std::mutex> lk(g_shared.mx);
-    if (haveCard && g_shared.hasBox) {
-        g_shared.boxX = cx; g_shared.boxY = cy; g_shared.boxW = cw; g_shared.boxH = ch;
-        if (cardCorner > 0) g_shared.cornerRadius = cardCorner;
+    {
+        std::lock_guard<std::mutex> lk(g_shared.mx);
+        if (haveCard && g_shared.hasBox) {
+            g_shared.boxX = cx; g_shared.boxY = cy; g_shared.boxW = cw; g_shared.boxH = ch;
+            if (cardCorner > 0) g_shared.cornerRadius = cardCorner;
+        }
+        bool changedHide = (g_shared.popupHideAll != hideAll);
+        g_shared.popupRects = std::move(rects);
+        g_shared.popupHideAll = hideAll;
+        if (changedHide) SignalAnimWake();
     }
-    g_shared.popupRects = std::move(rects);
-    g_shared.popupHideAll = hideAll;
 }
 
 static void EnsureUiTimer(mux::FrameworkElement const& fe) {
@@ -3712,16 +3823,22 @@ static bool UpdateBoundsFromHost() {
         HideOverlayNow();
     }
 
-    // Collect open WinUI popup/menu rects via GetOpenPopupsForXamlRoot (O(open popups) ~ 0).
+    // Collect open WinUI popup/menu rects and check for in-tree modal overlays (e.g. Settings).
     std::vector<RectF> popupRects;
     bool popupHideAll = false;
+    std::string popupReason;
     if (showBox && best && best->cardFe) {
         try {
             if (auto root = best->cardFe.XamlRoot()) {
                 g_xamlRootRef = winrt::make_weak(root);
-                RefreshPopups(root, mainHwnd, popupRects, popupHideAll);
+                RefreshPopups(root, mainHwnd, popupRects, popupHideAll, &popupReason);
+                if (!popupHideAll) {
+                    CheckCardCoveredByInTreeOverlay(root, best->cardFe, best->x, best->y, best->w, best->h,
+                                                   mainHwnd, popupRects, popupHideAll, &popupReason);
+                }
             }
         } catch (...) {}
+        if (popupHideAll) HideOverlayNow();
         // Hook SizeChanged on CommandBarCard so typing/resizing updates boxY/boxH immediately.
         if (g_cardRef.get() != best->cardFe) {
             UnhookCardSize();
