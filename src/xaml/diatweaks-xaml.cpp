@@ -9609,13 +9609,13 @@ static std::vector<ChangelogVersion> LoadChangelog() {
 
     auto GetDefaultChangelog = []() -> std::vector<ChangelogVersion> {
         ChangelogVersion v;
-        v.version = L"1.1.5";
-        v.date = L"2026-11-19";
-        v.title = L"Dia Tune-ups v1.1.5";
+        v.version = L"1.2.0";
+        v.date = L"2026-12-24";
+        v.title = L"Dia Tune-ups v1.2.0";
         v.changes = {
-            L"Patching at sign-in works again: the background watcher is now diatweaks-watch.exe and the loader is diatweaks-loader.exe. Security software on some PCs silently blocked the old file names, so the watcher never started and Dia stayed unpatched.",
-            L"No console window: the watcher is a windowless helper, so nothing pops up and stays open after sign-in.",
-            L"Developer-mode tab mark in the top tab layout: the mark now finds tab rows in both the sidebar and the top tab strip, follows the active tab by its centre, and spans the row so the dashed outline surrounds the whole tab."
+            L"Local tweaks support: load custom tweak DLLs and C++ source packages from %LOCALAPPDATA%\\DiaTweaks\\local\\ using diatweaks local add|list|build|remove|open|export|doctor.",
+            L"Advanced theme selector: adds Advanced Colors under Edit Profile > Customize with a Light/Dark toggle, color selector, intensity slider, and preset colors.",
+            L"Arc Boosts: customize any website's colors, brightness/contrast/saturation, fonts, size, case, zap elements, and custom CSS/JS from the address bar."
         };
         return {v};
     };
@@ -9691,13 +9691,13 @@ static std::vector<ChangelogVersion> LoadChangelog() {
             const char defaultJson[] = "{\n"
                 "  \"versions\": [\n"
                 "    {\n"
-                "      \"version\": \"1.1.5\",\n"
-                "      \"date\": \"2026-11-19\",\n"
-                "      \"title\": \"Dia Tune-ups v1.1.5\",\n"
+                "      \"version\": \"1.2.0\",\n"
+                "      \"date\": \"2026-12-24\",\n"
+                "      \"title\": \"Dia Tune-ups v1.2.0\",\n"
                 "      \"changes\": [\n"
-                "        \"Patching at sign-in works again: the background watcher is now diatweaks-watch.exe and the loader is diatweaks-loader.exe. Security software on some PCs silently blocked the old file names, so the watcher never started and Dia stayed unpatched.\",\n"
-                "        \"No console window: the watcher is a windowless helper, so nothing pops up and stays open after sign-in.\",\n"
-                "        \"Developer-mode tab mark in the top tab layout: the mark now finds tab rows in both the sidebar and the top tab strip, follows the active tab by its centre, and spans the row so the dashed outline surrounds the whole tab.\"\n"
+                "        \"Local tweaks support: load custom tweak DLLs and C++ source packages from %LOCALAPPDATA%\\\\DiaTweaks\\\\local\\\\ using diatweaks local add|list|build|remove|open|export|doctor.\",\n"
+                "        \"Advanced theme selector: adds Advanced Colors under Edit Profile > Customize with a Light/Dark toggle, color selector, intensity slider, and preset colors.\",\n"
+                "        \"Arc Boosts: customize any website's colors, brightness/contrast/saturation, fonts, size, case, zap elements, and custom CSS/JS from the address bar.\"\n"
                 "      ]\n"
                 "    }\n"
                 "  ]\n"
@@ -9944,7 +9944,7 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
         title.Text(L"Update Dia Tune-ups");
         text.Children().Append(title);
         muxc::TextBlock d;
-        d.Text(L"Version 1.1.5 • One click checks GitHub and installs the newest build.");
+        d.Text(L"Version 1.2.0 • One click checks GitHub and installs the newest build.");
         d.FontSize(12);
         d.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
         text.Children().Append(d);
@@ -10059,7 +10059,7 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
         title.Text(L"Changelog");
         text.Children().Append(title);
         muxc::TextBlock d;
-        d.Text(L"View what's new in version 1.1.5 and recent changes.");
+        d.Text(L"View what's new in version 1.2.0 and recent changes.");
         d.FontSize(12);
         d.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
         text.Children().Append(d);

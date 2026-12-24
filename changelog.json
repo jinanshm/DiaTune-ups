@@ -1,6 +1,18 @@
 {
   "versions": [
     {
+      "version": "1.2.0",
+      "date": "2026-12-24",
+      "title": "Dia Tune-ups v1.2.0",
+      "changes": [
+        "Local tweaks support: load custom tweak DLLs and C++ source packages from %LOCALAPPDATA%\\DiaTweaks\\local\\ using diatweaks local add|list|build|remove|open|export|doctor.",
+        "Advanced theme selector: adds Advanced Colors under Edit Profile > Customize with a Light/Dark toggle, color selector, intensity slider, and preset colors.",
+        "Choose your mode: switch Dia between Light, Dark, or System mode under Settings > Tabs > Window appearance without changing your Windows theme.",
+        "Arc Boosts: customize any website's colors, brightness/contrast/saturation, fonts, size, case, zap elements, and custom CSS/JS from the address bar.",
+        "Window & tab additions: adds edgeToEdgeMode, zoomOnDoubleClick, peekExpand, ctrlSpaces, and undoCloseTab."
+      ]
+    },
+    {
       "version": "1.1.5",
       "date": "2026-11-19",
       "title": "Dia Tune-ups v1.1.5",

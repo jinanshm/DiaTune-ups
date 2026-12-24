@@ -2,6 +2,19 @@
 
 All notable changes to **DiaTweaks (Dia Tune-ups) for Windows** will be documented in this file.
 
+## [1.2.0] - 2026-12-24
+
+### Added
+- **Local tweaks support.** Load custom tweak DLLs and C++ source packages directly from `%LOCALAPPDATA%\DiaTweaks\local\` via `diatweaks local list|add|build|remove|open|export|doctor`, with a stable `local_sdk.h` ABI. On by default via the `localTweaks` toggle.
+- **Advanced theme selector (`advancedColors`).** Adds *Advanced Colors* under Edit Profile › Customize with a Light/Dark toggle, WinUI color selector, intensity slider, and preset colors.
+- **Choose your mode (`themeMode`).** Adds a Light/Dark/System mode selector under Settings › Tabs › Window appearance scoped strictly to Dia without changing your system theme.
+- **Arc Boosts (`arcBoosts`).** Customize any website's colors, brightness/contrast/saturation, fonts, size, case, zap elements, and custom CSS/JS from the address bar.
+- **Window & tab controls.** Added `edgeToEdgeMode` (`always` or `fullscreen`), `zoomOnDoubleClick`, `peekExpand` (`blend`, `dissolve`, `moveFirst`, `snap`), `ctrlSpaces`, and `undoCloseTab`.
+
+### Fixed
+- **Unique tweak ordering with local tweaks.** `Read-Manifest` auto-assigns non-colliding `order` values when merging installed local tweaks.
+- **Smoke tests with local tweaks installed.** Built-in README checks skip user-installed local tweaks so tests pass both locally and in CI.
+
 ## [1.1.5] - 2026-11-19
 
 ### Fixed

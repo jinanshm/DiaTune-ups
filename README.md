@@ -1,6 +1,6 @@
 # DiaTweaks (Dia Tune-ups) for Windows
 
-[![Version 1.1.5](https://img.shields.io/badge/version-1.1.5-blue.svg)](https://github.com/jinanshm/DiaTune-ups/releases)
+[![Version 1.2.0](https://img.shields.io/badge/version-1.2.0-blue.svg)](https://github.com/jinanshm/DiaTune-ups/releases)
 [![Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078d4.svg)](https://microsoft.com/windows)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Support%20Developer-orange.svg)](https://buymeacoffee.com/jinansh_)
 
@@ -10,12 +10,12 @@ Dia on Windows is built with WinUI 3 XAML. DiaTweaks applies tweaks at runtime t
 
 ---
 
-## What's New in Version 1.1.5
+## What's New in Version 1.2.0
 
-- **Patching at sign-in actually runs**: The background watcher (`diatweaks-watch.exe`) and loader (`diatweaks-loader.exe`) use new file names because security software on some PCs was silently blocking the old ones. That block is why Dia was often not patched, and why a stray console window could appear late at startup.
-- **No console window**: The watcher is a windowless helper, so nothing pops up or stays open after sign-in. The sign-in shortcut is repaired automatically on the next apply.
-- **Developer tab mark in the top tab layout**: The yellow-on-black dashed outline now also appears when tabs are shown at the top, not just in the sidebar.
-- **Everything from 1.1.4**: Profile emojis stay in the sidebar, and the developer tab mark keeps its yellow dashes on black.
+- **Local tweaks support**: Load custom tweak DLLs and C++ source packages from `%LOCALAPPDATA%\DiaTweaks\local\` with `diatweaks local add|list|build|remove|export|doctor`. Browse community and official local tweaks on the [Local Tweaks Store](https://jinanshm.github.io/DiaTune-ups/).
+- **Advanced theme selector & per-app mode**: Customize profile theme colors with *Advanced Colors*, and switch Dia between Light, Dark, or System mode under Settings › Tabs › Window appearance.
+- **Arc Boosts**: Customize website colors, brightness/contrast/saturation, fonts, size, case, zap elements, and custom CSS/JS from the address bar.
+- **Window & tab polish**: Added `edgeToEdgeMode`, `zoomOnDoubleClick`, `peekExpand`, `ctrlSpaces`, and `undoCloseTab`.
 
 ---
 
@@ -23,7 +23,7 @@ Dia on Windows is built with WinUI 3 XAML. DiaTweaks applies tweaks at runtime t
 
 ### Install from a release (recommended)
 
-1. Download `DiaTuneups-Windows-v1.1.5.zip` from the [Releases page](https://github.com/jinanshm/DiaTune-ups/releases).
+1. Download `DiaTuneups-Windows-v1.2.0.zip` from the [Releases page](https://github.com/jinanshm/DiaTune-ups/releases).
 2. Extract it to a folder of your choice, for example `C:\DiaTuneups`.
 3. Double-click `diatweaks.vbs` in that folder to apply the tweaks, or use a shortcut to `wscript.exe "C:\DiaTuneups\diatweaks.vbs" launch` to open Dia and apply them without a console window.
 4. To update later, open Dia's Settings, go to the Tune-ups tab, and click **Update Tune-ups**.

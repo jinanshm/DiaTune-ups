@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Tag name for release (e.g. v1.1.5)'
+        description: 'Tag name for release (e.g. v1.2.0)'
         required: true
-        default: 'v1.1.5'
+        default: 'v1.2.0'
 
 permissions:
   contents: write
@@ -46,7 +46,7 @@ jobs:
           if (-not $ver -or $ver -eq "master") {
             $ver = "${{ github.event.inputs.tag_name }}"
           }
-          if (-not $ver) { $ver = "v1.1.5" }
+          if (-not $ver) { $ver = "v1.2.0" }
           Write-Host "Releasing version: $ver"
           "version=$ver" >> $env:GITHUB_OUTPUT
 
@@ -65,7 +65,9 @@ jobs:
           Copy-Item -Path "scripts" -Destination "$distDir\scripts" -Recurse -Force
           Copy-Item -Path "assets" -Destination "$distDir\assets" -Recurse -Force
 
-          # Copy root files
+          # Copy root files and local tweak SDK header
+          New-Item -ItemType Directory -Force -Path "$distDir\src\xaml" | Out-Null
+          Copy-Item -Path "src\xaml\local_sdk.h" -Destination "$distDir\src\xaml\" -Force
           Copy-Item -Path "diatweaks.cmd" -Destination "$distDir\" -Force
           Copy-Item -Path "diatweaks.vbs" -Destination "$distDir\" -Force
           Copy-Item -Path "patches.json" -Destination "$distDir\" -Force
