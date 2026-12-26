@@ -82,11 +82,19 @@ try {
         }
         Push-Location -LiteralPath $InstallRoot
         try {
-            $beforeSha = (& git rev-parse HEAD 2>$null | Out-String).Trim()
-            $pullOut = (& git pull --ff-only origin master 2>&1 | Out-String).Trim()
-            Write-Log "git pull output: $pullOut"
-            if ($LASTEXITCODE -ne 0) {
-                throw "git pull failed (exit $LASTEXITCODE): $pullOut"
+            $prevEap = $ErrorActionPreference
+            $ErrorActionPreference = 'Continue'
+            try {
+                $beforeSha = (& git rev-parse HEAD 2>$null | Out-String).Trim()
+                $pullLines = & git pull --ff-only origin master 2>&1
+                $pullCode = $LASTEXITCODE
+            } finally {
+                $ErrorActionPreference = $prevEap
+            }
+            $pullOut = ($pullLines | ForEach-Object { "$_" }) -join "`n"
+            Write-Log "git pull (exit=$pullCode): $pullOut"
+            if ($pullCode -ne 0) {
+                throw "git pull failed (exit $pullCode): $pullOut"
             }
             $afterSha = (& git rev-parse HEAD 2>$null | Out-String).Trim()
             $short = if ($afterSha.Length -ge 7) { $afterSha.Substring(0, 7) } else { $afterSha }
@@ -94,10 +102,18 @@ try {
 
             $buildScript = Join-Path $InstallRoot 'scripts\build.ps1'
             if (Test-Path -LiteralPath $buildScript) {
-                $buildOut = (& powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $buildScript -SkipAgent -NoKillDia 2>&1 | Out-String).Trim()
-                Write-Log "build output: $buildOut"
-                if ($LASTEXITCODE -ne 0) {
-                    throw "Build failed (exit $LASTEXITCODE). Check $logPath."
+                $prevEap = $ErrorActionPreference
+                $ErrorActionPreference = 'Continue'
+                try {
+                    $buildLines = & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $buildScript -SkipAgent -NoKillDia 2>&1
+                    $buildCode = $LASTEXITCODE
+                } finally {
+                    $ErrorActionPreference = $prevEap
+                }
+                $buildOut = ($buildLines | ForEach-Object { "$_" }) -join "`n"
+                Write-Log "build (exit=$buildCode): $buildOut"
+                if ($buildCode -ne 0) {
+                    throw "Build failed (exit $buildCode). Check $logPath."
                 }
             }
 
