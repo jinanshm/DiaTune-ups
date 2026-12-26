@@ -1,6 +1,16 @@
 {
   "versions": [
     {
+      "version": "1.2.1",
+      "date": "2026-12-26",
+      "title": "Dia Tune-ups v1.2.1",
+      "changes": [
+        "Fixed the in-app updater: now targets jinanshm/DiaTune-ups instead of the old repository name, checks real exit codes, and logs details to %LOCALAPPDATA%\\DiaTweaks\\update.log.",
+        "Added scripts/update.ps1 and diatweaks update supporting both release-zip downloads (no git/compiler required) and git-clone installs without killing Dia.",
+        "Locked DLL/EXE files are moved aside safely during updates so the new build loads on the next Dia restart."
+      ]
+    },
+    {
       "version": "1.2.0",
       "date": "2026-12-24",
       "title": "Dia Tune-ups v1.2.0",

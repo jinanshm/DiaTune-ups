@@ -9609,13 +9609,13 @@ static std::vector<ChangelogVersion> LoadChangelog() {
 
     auto GetDefaultChangelog = []() -> std::vector<ChangelogVersion> {
         ChangelogVersion v;
-        v.version = L"1.2.0";
-        v.date = L"2026-12-24";
-        v.title = L"Dia Tune-ups v1.2.0";
+        v.version = L"1.2.1";
+        v.date = L"2026-12-26";
+        v.title = L"Dia Tune-ups v1.2.1";
         v.changes = {
-            L"Local tweaks support: load custom tweak DLLs and C++ source packages from %LOCALAPPDATA%\\DiaTweaks\\local\\ using diatweaks local add|list|build|remove|open|export|doctor.",
-            L"Advanced theme selector: adds Advanced Colors under Edit Profile > Customize with a Light/Dark toggle, color selector, intensity slider, and preset colors.",
-            L"Arc Boosts: customize any website's colors, brightness/contrast/saturation, fonts, size, case, zap elements, and custom CSS/JS from the address bar."
+            L"Fixed the in-app updater: now targets jinanshm/DiaTune-ups instead of the old repository name, checks real exit codes, and logs details to %LOCALAPPDATA%\\DiaTweaks\\update.log.",
+            L"Added scripts/update.ps1 and diatweaks update supporting both release-zip downloads and git-clone installs without killing Dia.",
+            L"Locked DLL/EXE files are moved aside safely during updates so the new build loads on the next Dia restart."
         };
         return {v};
     };
@@ -9691,13 +9691,13 @@ static std::vector<ChangelogVersion> LoadChangelog() {
             const char defaultJson[] = "{\n"
                 "  \"versions\": [\n"
                 "    {\n"
-                "      \"version\": \"1.2.0\",\n"
-                "      \"date\": \"2026-12-24\",\n"
-                "      \"title\": \"Dia Tune-ups v1.2.0\",\n"
+                "      \"version\": \"1.2.1\",\n"
+                "      \"date\": \"2026-12-26\",\n"
+                "      \"title\": \"Dia Tune-ups v1.2.1\",\n"
                 "      \"changes\": [\n"
-                "        \"Local tweaks support: load custom tweak DLLs and C++ source packages from %LOCALAPPDATA%\\\\DiaTweaks\\\\local\\\\ using diatweaks local add|list|build|remove|open|export|doctor.\",\n"
-                "        \"Advanced theme selector: adds Advanced Colors under Edit Profile > Customize with a Light/Dark toggle, color selector, intensity slider, and preset colors.\",\n"
-                "        \"Arc Boosts: customize any website's colors, brightness/contrast/saturation, fonts, size, case, zap elements, and custom CSS/JS from the address bar.\"\n"
+                "        \"Fixed the in-app updater: now targets jinanshm/DiaTune-ups instead of the old repository name, checks real exit codes, and logs details to %LOCALAPPDATA%\\\\DiaTweaks\\\\update.log.\",\n"
+                "        \"Added scripts/update.ps1 and diatweaks update supporting both release-zip downloads and git-clone installs without killing Dia.\",\n"
+                "        \"Locked DLL/EXE files are moved aside safely during updates so the new build loads on the next Dia restart.\"\n"
                 "      ]\n"
                 "    }\n"
                 "  ]\n"
@@ -9828,7 +9828,7 @@ static std::wstring LocalHeadSha() {
     return widen(head);
 }
 
-static constexpr int kCurVerMajor = 1, kCurVerMinor = 2, kCurVerPatch = 0;
+static constexpr int kCurVerMajor = 1, kCurVerMinor = 2, kCurVerPatch = 1;
 
 static bool IsNewerSemver(const std::wstring& ver) {
     int remA = 0, remB = 0, remC = 0;
@@ -10006,7 +10006,7 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
         title.Text(L"Update Dia Tune-ups");
         text.Children().Append(title);
         muxc::TextBlock d;
-        d.Text(L"Version 1.2.0 • One click checks GitHub and installs the newest build.");
+        d.Text(L"Version 1.2.1 • One click checks GitHub and installs the newest build.");
         d.FontSize(12);
         d.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
         text.Children().Append(d);
@@ -10141,7 +10141,7 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
         title.Text(L"Changelog");
         text.Children().Append(title);
         muxc::TextBlock d;
-        d.Text(L"View what's new in version 1.2.0 and recent changes.");
+        d.Text(L"View what's new in version 1.2.1 and recent changes.");
         d.FontSize(12);
         d.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
         text.Children().Append(d);

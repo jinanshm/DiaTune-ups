@@ -1,6 +1,6 @@
 # DiaTweaks (Dia Tune-ups) for Windows
 
-[![Version 1.2.0](https://img.shields.io/badge/version-1.2.0-blue.svg)](https://github.com/jinanshm/DiaTune-ups/releases)
+[![Version 1.2.1](https://img.shields.io/badge/version-1.2.1-blue.svg)](https://github.com/jinanshm/DiaTune-ups/releases)
 [![Windows 11](https://img.shields.io/badge/platform-Windows%2011-0078d4.svg)](https://microsoft.com/windows)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-Support%20Developer-orange.svg)](https://buymeacoffee.com/jinansh_)
 
@@ -10,12 +10,11 @@ Dia on Windows is built with WinUI 3 XAML. DiaTweaks applies tweaks at runtime t
 
 ---
 
-## What's New in Version 1.2.0
+## What's New in Version 1.2.1
 
-- **Local tweaks support**: Load custom tweak DLLs and C++ source packages from `%LOCALAPPDATA%\DiaTweaks\local\` with `diatweaks local add|list|build|remove|export|doctor`. Browse community and official local tweaks on the [Local Tweaks Store](https://jinanshm.github.io/DiaTune-ups/).
-- **Advanced theme selector & per-app mode**: Customize profile theme colors with *Advanced Colors*, and switch Dia between Light, Dark, or System mode under Settings › Tabs › Window appearance.
-- **Arc Boosts**: Customize website colors, brightness/contrast/saturation, fonts, size, case, zap elements, and custom CSS/JS from the address bar.
-- **Window & tab polish**: Added `edgeToEdgeMode`, `zoomOnDoubleClick`, `peekExpand`, `ctrlSpaces`, and `undoCloseTab`.
+- **Fixed in-app & CLI updater**: Now points to `jinanshm/DiaTune-ups`, supports both release-zip downloads and git clones without killing Dia, swaps locked binaries safely, and reports real status/errors from `%LOCALAPPDATA%\DiaTweaks\update.log`.
+- **New `diatweaks update` command**: Update straight from the terminal too.
+- **Everything from 1.2.0**: Local tweaks support, Advanced theme selector, per-app Light/Dark/System mode, Arc Boosts, and window/tab controls.
 
 ---
 
@@ -23,7 +22,7 @@ Dia on Windows is built with WinUI 3 XAML. DiaTweaks applies tweaks at runtime t
 
 ### Install from a release (recommended)
 
-1. Download `DiaTuneups-Windows-v1.2.0.zip` from the [Releases page](https://github.com/jinanshm/DiaTune-ups/releases).
+1. Download `DiaTuneups-Windows-v1.2.1.zip` from the [Releases page](https://github.com/jinanshm/DiaTune-ups/releases).
 2. Extract it to a folder of your choice, for example `C:\DiaTuneups`.
 3. Double-click `diatweaks.vbs` in that folder to apply the tweaks, or use a shortcut to `wscript.exe "C:\DiaTuneups\diatweaks.vbs" launch` to open Dia and apply them without a console window.
 4. To update later, open Dia's Settings, go to the Tune-ups tab, and click **Update Tune-ups**.

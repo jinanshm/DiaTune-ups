@@ -2,6 +2,15 @@
 
 All notable changes to **DiaTweaks (Dia Tune-ups) for Windows** will be documented in this file.
 
+## [1.2.1] - 2026-12-26
+
+### Fixed
+- **In-app and CLI updater now works reliably.**
+  - Fixed the stale GitHub repository slug (`DiaTweaks-Win` → `DiaTune-ups`) and stale hardcoded version check (`1.1.2`).
+  - Added `scripts/update.ps1` and `diatweaks update` to handle both **release-zip installs** (downloads `DiaTuneups-Windows-*.zip` from GitHub Releases and hot-swaps locked `.dll`/`.exe` files via `*.old.<timestamp>`) and **git-clone installs** (`git pull --ff-only origin master` + `scripts/build.ps1 -SkipAgent -NoKillDia`).
+  - Stopped `build.ps1` from force-killing Dia during in-app updates (new `-NoKillDia` switch).
+  - Checked real exit codes and logged update output to `%LOCALAPPDATA%\DiaTweaks\update.log` instead of always showing `"Updated ✓"`.
+
 ## [1.2.0] - 2026-12-24
 
 ### Added
