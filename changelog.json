@@ -1,6 +1,16 @@
 {
   "versions": [
     {
+      "version": "1.2.2",
+      "date": "2026-12-26",
+      "title": "Dia Tune-ups v1.2.2",
+      "changes": [
+        "Redesigned the Tune-ups Settings page with breadcrumb navigation matching Dia's native Settings layout across 7 focused categories.",
+        "Added 25 custom monochrome outline icons (Windows 11 / SF Symbols style) that adapt live to Light and Dark themes.",
+        "Added an Open store button under Tune-ups > Local Tweaks linking directly to the Local Tweaks Store."
+      ]
+    },
+    {
       "version": "1.2.1",
       "date": "2026-12-26",
       "title": "Dia Tune-ups v1.2.1",

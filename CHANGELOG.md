@@ -2,6 +2,13 @@
 
 All notable changes to **DiaTweaks (Dia Tune-ups) for Windows** will be documented in this file.
 
+## [1.2.2] - 2026-12-26
+
+### Changed
+- **Redesigned Tune-ups Settings page with breadcrumb navigation.** Mirrors Dia's native `Profiles › Personal` layout: a concise root hub (**Preset**, **Categories**, **Dia Tune-ups**, **Actions**) branching into 7 focused sub-pages (**Window & Appearance**, **Toolbar**, **Sidebar & Tabs**, **Pages & Navigation**, **Content & Fonts**, **Developer Tools**, **Local Tweaks**).
+- **25 custom monochrome outline icons.** Added a cohesive `24×24` Fluent / SF Symbols-style vector icon family (`assets/icons/tuneups/`, compiled into `src/xaml/tuneups_icons.h`) that adapts live to Light and Dark themes.
+- **Direct link to the Local Tweaks Store.** Added an **Open store** button under `Tune-ups › Local Tweaks` linking straight to `https://jinanshm.github.io/DiaTune-ups/`.
+
 ## [1.2.1] - 2026-12-26
 
 ### Fixed

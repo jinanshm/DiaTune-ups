@@ -63,6 +63,7 @@
 #include <ctime>
 #include <chrono>
 #include "paintings_catalog.h"
+#include "tuneups_icons.h"
 
 #include <algorithm>
 #include <atomic>
@@ -7361,6 +7362,7 @@ struct TweakDef {
     std::wstring desc;
     const wchar_t* glyph = nullptr;
     std::vector<TweakOption> choices;
+    const wchar_t* svgXaml = nullptr;
 };
 
 struct GrainControlState {
@@ -7662,6 +7664,27 @@ static void ApplyPreset(const std::wstring& preset) {
     SyncToggles();
 }
 
+static mux::FrameworkElement MakeRowIcon(const wchar_t* svgXaml, const wchar_t* glyph, double size = 16.0) {
+    if (svgXaml && svgXaml[0]) {
+        try {
+            if (auto fe = muxk::XamlReader::Load(svgXaml).try_as<mux::FrameworkElement>()) {
+                fe.Width(size);
+                fe.Height(size);
+                fe.HorizontalAlignment(mux::HorizontalAlignment::Center);
+                fe.VerticalAlignment(mux::VerticalAlignment::Center);
+                return fe;
+            }
+        } catch (...) {}
+    }
+    muxc::FontIcon icon;
+    icon.Glyph(glyph ? glyph : L"\uE713");
+    icon.FontSize(size);
+    icon.Width(size);
+    icon.HorizontalAlignment(mux::HorizontalAlignment::Center);
+    icon.VerticalAlignment(mux::VerticalAlignment::Center);
+    return icon;
+}
+
 static mux::FrameworkElement BuildRow(const TweakDef& t) {
     muxc::Grid row;
     row.Padding(mux::Thickness{12, 8, 12, 8});
@@ -7676,10 +7699,7 @@ static mux::FrameworkElement BuildRow(const TweakDef& t) {
     row.ColumnDefinitions().Append(c1);
     row.ColumnDefinitions().Append(c2);
 
-    muxc::FontIcon icon;
-    icon.Glyph(t.glyph ? t.glyph : L"\uE713");
-    icon.FontSize(16);
-    icon.VerticalAlignment(mux::VerticalAlignment::Center);
+    auto icon = MakeRowIcon(t.svgXaml, t.glyph, 16.0);
     muxc::Grid::SetColumn(icon, 0);
     row.Children().Append(icon);
 
@@ -9609,13 +9629,13 @@ static std::vector<ChangelogVersion> LoadChangelog() {
 
     auto GetDefaultChangelog = []() -> std::vector<ChangelogVersion> {
         ChangelogVersion v;
-        v.version = L"1.2.1";
+        v.version = L"1.2.2";
         v.date = L"2026-12-26";
-        v.title = L"Dia Tune-ups v1.2.1";
+        v.title = L"Dia Tune-ups v1.2.2";
         v.changes = {
-            L"Fixed the in-app updater: now targets jinanshm/DiaTune-ups instead of the old repository name, checks real exit codes, and logs details to %LOCALAPPDATA%\\DiaTweaks\\update.log.",
-            L"Added scripts/update.ps1 and diatweaks update supporting both release-zip downloads and git-clone installs without killing Dia.",
-            L"Locked DLL/EXE files are moved aside safely during updates so the new build loads on the next Dia restart."
+            L"Redesigned the Tune-ups Settings page with breadcrumb navigation matching Dia's native Settings layout across 7 focused categories.",
+            L"Added 25 custom monochrome outline icons (Windows 11 / SF Symbols style) that adapt live to Light and Dark themes.",
+            L"Added an Open store button under Tune-ups > Local Tweaks linking directly to the Local Tweaks Store."
         };
         return {v};
     };
@@ -9691,13 +9711,13 @@ static std::vector<ChangelogVersion> LoadChangelog() {
             const char defaultJson[] = "{\n"
                 "  \"versions\": [\n"
                 "    {\n"
-                "      \"version\": \"1.2.1\",\n"
+                "      \"version\": \"1.2.2\",\n"
                 "      \"date\": \"2026-12-26\",\n"
-                "      \"title\": \"Dia Tune-ups v1.2.1\",\n"
+                "      \"title\": \"Dia Tune-ups v1.2.2\",\n"
                 "      \"changes\": [\n"
-                "        \"Fixed the in-app updater: now targets jinanshm/DiaTune-ups instead of the old repository name, checks real exit codes, and logs details to %LOCALAPPDATA%\\\\DiaTweaks\\\\update.log.\",\n"
-                "        \"Added scripts/update.ps1 and diatweaks update supporting both release-zip downloads and git-clone installs without killing Dia.\",\n"
-                "        \"Locked DLL/EXE files are moved aside safely during updates so the new build loads on the next Dia restart.\"\n"
+                "        \"Redesigned the Tune-ups Settings page with breadcrumb navigation matching Dia's native Settings layout across 7 focused categories.\",\n"
+                "        \"Added 25 custom monochrome outline icons (Windows 11 / SF Symbols style) that adapt live to Light and Dark themes.\",\n"
+                "        \"Added an Open store button under Tune-ups > Local Tweaks linking directly to the Local Tweaks Store.\"\n"
                 "      ]\n"
                 "    }\n"
                 "  ]\n"
@@ -9828,7 +9848,7 @@ static std::wstring LocalHeadSha() {
     return widen(head);
 }
 
-static constexpr int kCurVerMajor = 1, kCurVerMinor = 2, kCurVerPatch = 1;
+static constexpr int kCurVerMajor = 1, kCurVerMinor = 2, kCurVerPatch = 2;
 
 static bool IsNewerSemver(const std::wstring& ver) {
     int remA = 0, remB = 0, remC = 0;
@@ -10006,7 +10026,7 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
         title.Text(L"Update Dia Tune-ups");
         text.Children().Append(title);
         muxc::TextBlock d;
-        d.Text(L"Version 1.2.1 • One click checks GitHub and installs the newest build.");
+        d.Text(L"Version 1.2.2 • One click checks GitHub and installs the newest build.");
         d.FontSize(12);
         d.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
         text.Children().Append(d);
@@ -10141,7 +10161,7 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
         title.Text(L"Changelog");
         text.Children().Append(title);
         muxc::TextBlock d;
-        d.Text(L"View what's new in version 1.2.1 and recent changes.");
+        d.Text(L"View what's new in version 1.2.2 and recent changes.");
         d.FontSize(12);
         d.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
         text.Children().Append(d);
@@ -10349,146 +10369,309 @@ static mux::FrameworkElement BuildActionsSection() {
     return BuildSection(L"Actions", rows);
 }
 
-static mux::FrameworkElement BuildPage(const NavHook& hook) {
-    t_syncing = true;
-    t_toggles.clear();
-    t_choices.clear();
+static thread_local std::wstring t_activeTuneupsPage;
 
-    EnsureCardLook();
+static mux::FrameworkElement MakeCategoryNavRow(const wchar_t* svgXaml, const wchar_t* glyph,
+                                                const std::wstring& title, const std::wstring& subtitle,
+                                                const std::wstring& targetPage,
+                                                std::shared_ptr<std::function<void(const std::wstring&)>> navigate) {
+    muxc::Button btn;
+    btn.HorizontalAlignment(mux::HorizontalAlignment::Stretch);
+    btn.HorizontalContentAlignment(mux::HorizontalAlignment::Stretch);
+    btn.Background(muxm::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0}));
+    btn.BorderThickness(mux::Thickness{0, 0, 0, 0});
+    btn.CornerRadius(mux::CornerRadius{0, 0, 0, 0});
+    btn.Padding(mux::Thickness{12, 10, 14, 10});
+    btn.MinHeight(44);
 
-    muxc::Grid root;
-    root.Padding(mux::Thickness{24, 44, 24, 24});
-    muxc::RowDefinition r0, r1;
-    r0.Height(mux::GridLengthHelper::Auto());
-    r1.Height(mux::GridLength{1, mux::GridUnitType::Star});
-    root.RowDefinitions().Append(r0);
-    root.RowDefinitions().Append(r1);
+    muxc::Grid row;
+    row.ColumnSpacing(12);
+    muxc::ColumnDefinition c0, c1, c2;
+    c0.Width(mux::GridLengthHelper::Auto());
+    c1.Width(mux::GridLength{1, mux::GridUnitType::Star});
+    c2.Width(mux::GridLengthHelper::Auto());
+    row.ColumnDefinitions().Append(c0);
+    row.ColumnDefinitions().Append(c1);
+    row.ColumnDefinitions().Append(c2);
 
-    muxc::TextBlock title;
-    title.Text(L"Tune-ups");
-    title.FontSize(20);
-    title.FontWeight(winrt::Windows::UI::Text::FontWeight{600});
-    title.Margin(mux::Thickness{16, 0, 0, 24});
-    root.Children().Append(title);
+    auto icon = MakeRowIcon(svgXaml, glyph, 16.0);
+    muxc::Grid::SetColumn(icon, 0);
+    row.Children().Append(icon);
 
-    muxc::ScrollViewer scroll;
-    scroll.Margin(mux::Thickness{0, 0, -24, 0});
-    scroll.Padding(mux::Thickness{0, 0, 24, 0});
-    scroll.HorizontalScrollBarVisibility(muxc::ScrollBarVisibility::Disabled);
-    scroll.VerticalScrollBarVisibility(muxc::ScrollBarVisibility::Auto);
-    muxc::Grid::SetRow(scroll, 1);
+    muxc::StackPanel text;
+    text.VerticalAlignment(mux::VerticalAlignment::Center);
+    muxc::TextBlock tBlock;
+    tBlock.Text(title);
+    tBlock.FontSize(14);
+    text.Children().Append(tBlock);
+    if (!subtitle.empty()) {
+        muxc::TextBlock dBlock;
+        dBlock.Text(subtitle);
+        dBlock.FontSize(12);
+        dBlock.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
+        text.Children().Append(dBlock);
+    }
+    muxc::Grid::SetColumn(text, 1);
+    row.Children().Append(text);
 
+    muxc::FontIcon chev;
+    chev.Glyph(L"\uE76C");
+    chev.FontSize(12);
+    chev.VerticalAlignment(mux::VerticalAlignment::Center);
+    chev.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xa0, 0xa0, 0xa0}));
+    muxc::Grid::SetColumn(chev, 2);
+    row.Children().Append(chev);
+
+    btn.Content(row);
+    btn.Click([navigate, targetPage](auto&&, auto&&) {
+        if (navigate && *navigate) (*navigate)(targetPage);
+    });
+    return btn;
+}
+
+static mux::FrameworkElement BuildBreadcrumbHeader(const std::wstring& subTitle,
+                                                   std::shared_ptr<std::function<void(const std::wstring&)>> navigate) {
+    muxc::StackPanel header;
+    header.Orientation(muxc::Orientation::Horizontal);
+    header.Spacing(6);
+    header.Margin(mux::Thickness{12, 0, 0, 20});
+    header.VerticalAlignment(mux::VerticalAlignment::Center);
+
+    if (subTitle.empty()) {
+        muxc::TextBlock title;
+        title.Text(L"Tune-ups");
+        title.FontSize(22);
+        title.FontWeight(winrt::Windows::UI::Text::FontWeight{600});
+        title.Foreground(BrushRes(L"TextFillColorPrimaryBrush", winrt::Windows::UI::Color{255, 0xf2, 0xf2, 0xf2}));
+        header.Children().Append(title);
+        return header;
+    }
+
+    muxc::Button rootBtn;
+    rootBtn.Content(winrt::box_value(L"Tune-ups"));
+    rootBtn.FontSize(22);
+    rootBtn.FontWeight(winrt::Windows::UI::Text::FontWeight{500});
+    rootBtn.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xa0, 0xa0, 0xa0}));
+    rootBtn.Background(muxm::SolidColorBrush(winrt::Windows::UI::Color{0, 0, 0, 0}));
+    rootBtn.BorderThickness(mux::Thickness{0, 0, 0, 0});
+    rootBtn.Padding(mux::Thickness{0, 0, 0, 0});
+    rootBtn.VerticalAlignment(mux::VerticalAlignment::Center);
+    rootBtn.Click([navigate](auto&&, auto&&) {
+        if (navigate && *navigate) (*navigate)(L"");
+    });
+    header.Children().Append(rootBtn);
+
+    muxc::TextBlock sep;
+    sep.Text(L"\u203A");
+    sep.FontSize(22);
+    sep.FontWeight(winrt::Windows::UI::Text::FontWeight{400});
+    sep.Foreground(BrushRes(L"TextFillColorTertiaryBrush", winrt::Windows::UI::Color{255, 0x80, 0x80, 0x80}));
+    sep.Margin(mux::Thickness{2, -2, 2, 0});
+    sep.VerticalAlignment(mux::VerticalAlignment::Center);
+    header.Children().Append(sep);
+
+    muxc::TextBlock current;
+    current.Text(subTitle);
+    current.FontSize(22);
+    current.FontWeight(winrt::Windows::UI::Text::FontWeight{600});
+    current.Foreground(BrushRes(L"TextFillColorPrimaryBrush", winrt::Windows::UI::Color{255, 0xf2, 0xf2, 0xf2}));
+    current.VerticalAlignment(mux::VerticalAlignment::Center);
+    header.Children().Append(current);
+    return header;
+}
+
+static std::wstring TuneupsSubPageTitle(const std::wstring& pageId) {
+    if (pageId == L"window") return L"Window & Appearance";
+    if (pageId == L"toolbar") return L"Toolbar";
+    if (pageId == L"sidebar") return L"Sidebar & Tabs";
+    if (pageId == L"pages") return L"Pages & Navigation";
+    if (pageId == L"content") return L"Content & Fonts";
+    if (pageId == L"developer") return L"Developer Tools";
+    if (pageId == L"local") return L"Local Tweaks";
+    return L"";
+}
+
+static mux::FrameworkElement BuildTuneupsPageContent(
+    const std::wstring& pageId,
+    std::shared_ptr<std::function<void(const std::wstring&)>> navigate) {
     muxc::StackPanel stack;
     stack.Spacing(16);
     stack.Padding(mux::Thickness{0, 0, 0, 24});
 
-    // 0. Dia Tune-ups (Update, Changelog, Support Developer)
-    stack.Children().Append(BuildDiaTuneupsSection());
+    if (pageId == L"window") {
+        std::vector<mux::FrameworkElement> winRows;
+        winRows.push_back(BuildRow({L"edgeToEdge", L"Edge-to-edge window", L"Remove the window frame border so the page meets the window edges.", L"\uE7F4", {}, kIcon_window_frame}));
+        winRows.push_back(BuildRow({L"edgeToEdgeMode", L"Edge-to-edge mode", L"Apply edge-to-edge always, or only when the window is maximized / fullscreen.", L"\uE7F4",
+            {{L"always", L"Always"}, {L"fullscreen", L"Fullscreen only"}}, kIcon_window_frame}));
+        winRows.push_back(BuildRow({L"squareSidebarCorners", L"Square window corners", L"Square the window corners instead of the rounded corners Windows 11 draws.", L"\uE7F4", {}, kIcon_square_corners}));
+        winRows.push_back(BuildRow({L"zoomOnDoubleClick", L"Double-click top edge to maximize", L"Double-clicking the top edge of a Dia window toggles maximize and restore.", L"\uE740", {}, kIcon_double_click_zoom}));
+        winRows.push_back(BuildRow({L"windowMaterial", L"Window material", L"Apply Mica, Mica Alt, or Acrylic backdrop material behind the tabs and sidebar.", L"\uE790",
+            {{L"default", L"Default"}, {L"mica", L"Mica"}, {L"acrylic", L"Acrylic"}, {L"micaalt", L"Mica Alt"}, {L"none", L"None"}}, kIcon_material_glass}));
+        winRows.push_back(BuildMaterialOptionsRow());
+        stack.Children().Append(BuildSection(L"Frame & Material", winRows));
 
-    // 1. Presets
-    stack.Children().Append(BuildPresetSection());
-
-    // 2. Window
-    std::vector<mux::FrameworkElement> winRows;
-    winRows.push_back(BuildRow({L"edgeToEdge", L"Edge-to-edge window", L"Remove the window frame border so the page meets the window edges.", L"\uE7F4"}));
-    winRows.push_back(BuildRow({L"edgeToEdgeMode", L"Edge-to-edge mode", L"Apply edge-to-edge always, or only when the window is maximized / fullscreen.", L"\uE7F4",
-        {{L"always", L"Always"}, {L"fullscreen", L"Fullscreen only"}}}));
-    winRows.push_back(BuildRow({L"squareSidebarCorners", L"Square window corners", L"Square the window corners instead of the rounded corners Windows 11 draws.", L"\uE7F4"}));
-    winRows.push_back(BuildRow({L"zoomOnDoubleClick", L"Double-click top edge to maximize", L"Double-clicking the top edge of a Dia window toggles maximize and restore.", L"\uE740"}));
-    winRows.push_back(BuildRow({L"windowMaterial", L"Window material", L"Apply Mica, Mica Alt, or Acrylic backdrop material behind the tabs and sidebar.", L"\uE790",
-        {{L"default", L"Default"}, {L"mica", L"Mica"}, {L"acrylic", L"Acrylic"}, {L"micaalt", L"Mica Alt"}, {L"none", L"None"}}}));
-    winRows.push_back(BuildMaterialOptionsRow());
-    winRows.push_back(BuildRow({L"keepWindowsActive", L"Keep display awake", L"Stop the screen from sleeping while Dia is open.", L"\uEC46"}));
-    winRows.push_back(BuildRow({L"normalLaunch", L"Patch Dia however it's opened", L"Keep tweaks active whenever Dia opens from any shortcut, pinned icon, or link.", L"\uE7E8"}));
-    stack.Children().Append(BuildSection(L"Window", winRows));
-
-    // 3. Toolbar
-    std::vector<mux::FrameworkElement> tbRows;
-    tbRows.push_back(BuildRow({L"hideToolbar", L"Hide toolbar", L"Hide the toolbar row: the address field, navigation buttons, and extensions.", L"\uE838"}));
-    tbRows.push_back(BuildRow({L"hideToolbarMode", L"Hidden toolbar behavior", L"Over the page keeps the page in place and slides the toolbar over its top; pushes page down moves the page with it.", L"\uE838",
-        {{L"overlay", L"Over the page"}, {L"push", L"Pushes page down"}}}));
-    tbRows.push_back(BuildRow({L"toolbarColor", L"Toolbar color", L"Make the toolbar transparent so the sidebar color or window backdrop shines through.", L"\uE790"}));
-    tbRows.push_back(BuildRow({L"revealToolbarOnHover", L"Reveal toolbar on hover", L"Reveals the toolbar when moving the pointer to the top edge of the window.", L"\uE838"}));
-    tbRows.push_back(BuildRow({L"showToolbarWithSidebar", L"Show toolbar with sidebar", L"Keeps the toolbar showing when the sidebar is open.", L"\uE838"}));
-    tbRows.push_back(BuildRow({L"showToolbarOnNewTab", L"Show toolbar on new tab", L"Keeps the toolbar showing when viewing a new tab or start page.", L"\uE838"}));
-    tbRows.push_back(BuildRow({L"showAddressField", L"Always show address field", L"Keep the address field bookmark and site buttons showing without hovering.", L"\uE774"}));
-    stack.Children().Append(BuildSection(L"Toolbar", tbRows));
-
-    // 4. Toolbar Items
-    std::vector<mux::FrameworkElement> itemRows;
-    itemRows.push_back(BuildRow({L"hideSidebarButton", L"Hide sidebar button", L"Hide the sidebar toggle at the top-left of the toolbar.", L"\uE700"}));
-    itemRows.push_back(BuildRow({L"hideChatButton", L"Hide Chat button", L"Hide the Chat button at the top-right of the toolbar.", L"\uE8BD"}));
-    itemRows.push_back(BuildRow({L"hidePersonalizeButton", L"Hide Personalize button", L"Hide the Personalize button when Dia shows it in the toolbar.", L"\uE77F"}));
-    itemRows.push_back(BuildRow({L"hideTabSearchButton", L"Hide tab search button", L"Hide the overflow / search tabs button in the window drag header.", L"\uE721"}));
-    itemRows.push_back(BuildRow({L"hideTrafficLights", L"Hide window controls", L"Hide the minimize, maximize, and close buttons in the title bar.", L"\uE711"}));
-    itemRows.push_back(BuildRow({L"hideLoadingAnimation", L"Hide loading animation", L"Hide the loading indicator line in the address bar.", L"\uE895"}));
-    itemRows.push_back(BuildRow({L"pinnedExtensions", L"Pinned extensions shown", L"Show up to 6, 8, 10, 12 or 16 pinned extensions by the address bar instead of 4.", L"\uE8B7",
-        {{L"0", L"Default (4)"}, {L"6", L"6"}, {L"8", L"8"}, {L"10", L"10"}, {L"12", L"12"}, {L"16", L"16"}}}));
-    itemRows.push_back(BuildRow({L"developerMode", L"Developer Mode Toolbar", L"Adds a Developer Mode toggle to the site and tab menus, with the Arc-style developer toolbar.", L"\uE756"}));
-    itemRows.push_back(BuildRow({L"developerModeLocalhost", L"Developer mode for localhost", L"Treat localhost and 127.0.0.1 as being in developer mode automatically.", L"\uE774"}));
-    stack.Children().Append(BuildSection(L"Toolbar Items", itemRows));
-
-    // 5. Sidebar & Tab Bar
-    std::vector<mux::FrameworkElement> sbRows;
-    sbRows.push_back(BuildRow({L"translucentSidebar", L"Translucent sidebar", L"Make the floating sidebar translucent.", L"\uE760"}));
-    sbRows.push_back(BuildRow({L"sidebarGrain", L"Sidebar grain", L"Add procedural tactile texture behind the sidebar and tabs.", L"\uE760"}));
-    sbRows.push_back(BuildRow({L"sidebarGrainMaterial", L"Grain texture material", L"Choose between sand, grain, denim, or paper tactile patterns.", L"\uE790",
-        {{L"sand", L"Sand"}, {L"grain", L"Fine grain"}, {L"denim", L"Denim weave"}, {L"paper", L"Paper fiber"}}}));
-    sbRows.push_back(BuildGrainOptionsRow());
-    sbRows.push_back(BuildRow({L"hidePinnedTabBorder", L"Hide pinned tab border", L"Remove the border outline around pinned tabs.", L"\uE7C3"}));
-    sbRows.push_back(BuildRow({L"arcPinnedTabs", L"Arc pinned tabs", L"On hover, show a minus to return a pinned tab to its page, or a close button when it is already there.", L"\uE718"}));
-    sbRows.push_back(BuildRow({L"hideTabHoverCard", L"Hide tab hover card", L"Stops the preview card from popping up when hovering over open or pinned tabs.", L"\uE7C3"}));
-    sbRows.push_back(BuildRow({L"profileEmoji", L"Profile emoji", L"Show an emoji in place of each space's dot in the space switcher. Choose them in Settings › Profiles.", L"\uE77F"}));
-    sbRows.push_back(BuildRow({L"advancedColors", L"Advanced theme selector", L"Adds \"Advanced Colors\" under Edit Profile \x203A Customize with a Light/Dark toggle, color wheel, intensity slider, and preset colors.", L"\uE790"}));
-    stack.Children().Append(BuildSection(L"Sidebar & Tab Bar", sbRows));
-
-    // 6. Page & Search
-    std::vector<mux::FrameworkElement> pageRows;
-    pageRows.push_back(BuildRow({L"arcBoosts", L"Arc Boosts", L"Customize any website's colors, brightness/contrast/saturation, fonts, size, case, zap elements, and custom CSS/JS from the address bar.", L"\uE790"}));
-    pageRows.push_back(BuildRow({L"peek", L"Peek link preview", L"Hold on a link or click with modifier to preview it in a card without leaving the tab.", L"\uE7A7"}));
-    pageRows.push_back(BuildRow({L"peekTrigger", L"Peek trigger", L"How a Peek opens: Shift+click, hold on a link, Ctrl+Shift+click, or Alt+click.", L"\uE8B0",
-        {{L"shift", L"Shift+click"}, {L"hold", L"Hold on a link"}, {L"ctrlShift", L"Ctrl+Shift+click"}, {L"alt", L"Alt+click"}}}));
-    pageRows.push_back(BuildRow({L"peekAnimation", L"Peek animation", L"How the card flies in and out: Genie, Ease In/Out, or Zoom.", L"\uE7F4",
-        {{L"genie", L"Genie"}, {L"easeInOut", L"Ease In/Out"}, {L"zoom", L"Zoom"}}}));
-    pageRows.push_back(BuildRow({L"peekExpand", L"Peek open as tab", L"How a Peek card becomes a tab: Blend, Dissolve, Move first, or Snap.", L"\uE740",
-        {{L"blend", L"Blend"}, {L"dissolve", L"Dissolve"}, {L"moveFirst", L"Move first"}, {L"snap", L"Snap"}}}));
-    pageRows.push_back(BuildRow({L"ctrlSpaces", L"Switch spaces with Ctrl+1-9", L"Swap Ctrl+1-9 and Alt+1-9 so Ctrl+1-9 switches spaces and Alt+1-9 switches tabs.", L"\uE765"}));
-    pageRows.push_back(BuildRow({L"undoCloseTab", L"Undo closing a tab with Ctrl+Z", L"Press Ctrl+Z right after closing a tab to reopen it, until you type or click.", L"\uE7A7"}));
-    pageRows.push_back(BuildRow({L"hideLinkAddress", L"Hide link address", L"Hide the hover link URL preview bubble at the bottom corner of the window.", L"\uE71B"}));
-    pageRows.push_back(BuildRow({L"hideHistorySuggestions", L"Hide history suggestions", L"Keep visited pages and past searches out of address and command bar suggestions. Searching, Chat and open tabs still show.", L"\uE81C"}));
-    pageRows.push_back(BuildRow({L"cleanSearchBox", L"Clean search box", L"Streamline the New Tab and Command Bar into a clean single-line input.", L"\uE721"}));
-    pageRows.push_back(BuildRow({L"newTabPainting", L"Daily painting wallpaper", L"Display the Daily Brief's painting of the day as the New Tab page wallpaper.", L"\uEB9F"}));
-    pageRows.push_back(BuildPaintingTintOptionsRow());
-    pageRows.push_back(BuildRow({L"dontPopUpDownloads", L"Don't pop up downloads", L"Stops the downloads list from opening by itself for each download.", L"\uE896"}));
-    pageRows.push_back(BuildRow({L"hideUpgradeBanner", L"Hide upgrade banner", L"Hide the Chat usage and upgrade card under the command bar.", L"\uE8BD"}));
-    pageRows.push_back(BuildRow({L"segoeUiVariable", L"Force Segoe UI Variable Display", L"Replaces Segoe UI, Segoe UI Variable, system-ui, and sans-serif with Segoe UI Variable Display across Dia's UI and websites.", L"\uE8D2"}));
-    pageRows.push_back(BuildRow({L"notoEmoji", L"Noto emoji font everywhere", L"Use Noto Color Emoji (or Noto Emoji) instead of Segoe UI Emoji across Dia's entire UI and websites. Install the font first.", L"\uE8D2"}));
-    pageRows.push_back(BuildRow({L"notoEmojiFont", L"Emoji font family", L"Which Noto family to use across Dia's UI and websites: Noto Color Emoji for colour, Noto Emoji for monochrome outlines.", L"\uE790",
-        {{L"notoColor", L"Noto Color Emoji"}, {L"notoMono", L"Noto Emoji"}}}));
-    stack.Children().Append(BuildSection(L"Page & Search", pageRows));
-
-    // 7. Local Tweaks (and any patches registered by loaded local tweaks)
-    auto localPatches = LocalTweaks::GetPatches();
-    if (!localPatches.empty()) {
-        std::vector<mux::FrameworkElement> localRows;
-        for (const auto& lp : localPatches) {
-            TweakDef td;
-            td.key = lp.key;
-            td.title = lp.title;
-            td.desc = lp.detail;
-            td.glyph = lp.icon.empty() ? L"\uE74C" : lp.icon.c_str();
-            for (const auto& ch : lp.choices) {
-                td.choices.push_back({ch.first, ch.second});
-            }
-            localRows.push_back(BuildRow(td));
-        }
-        stack.Children().Append(BuildSection(L"Local", localRows));
+        std::vector<mux::FrameworkElement> sysRows;
+        sysRows.push_back(BuildRow({L"keepWindowsActive", L"Keep display awake", L"Stop the screen from sleeping while Dia is open.", L"\uEC46"}));
+        sysRows.push_back(BuildRow({L"normalLaunch", L"Patch Dia however it's opened", L"Keep tweaks active whenever Dia opens from any shortcut, pinned icon, or link.", L"\uE7E8", {}, kIcon_patch_launch}));
+        stack.Children().Append(BuildSection(L"Behavior", sysRows));
+        return stack;
     }
 
-    {
+    if (pageId == L"toolbar") {
+        std::vector<mux::FrameworkElement> tbRows;
+        tbRows.push_back(BuildRow({L"hideToolbar", L"Hide toolbar", L"Hide the toolbar row: the address field, navigation buttons, and extensions.", L"\uE838", {}, kIcon_toolbar_bar}));
+        tbRows.push_back(BuildRow({L"hideToolbarMode", L"Hidden toolbar behavior", L"Over the page keeps the page in place and slides the toolbar over its top; pushes page down moves the page with it.", L"\uE838",
+            {{L"overlay", L"Over the page"}, {L"push", L"Pushes page down"}}, kIcon_toolbar_bar}));
+        tbRows.push_back(BuildRow({L"toolbarColor", L"Toolbar color", L"Make the toolbar transparent so the sidebar color or window backdrop shines through.", L"\uE790", {}, kIcon_toolbar_color}));
+        tbRows.push_back(BuildRow({L"revealToolbarOnHover", L"Reveal toolbar on hover", L"Reveals the toolbar when moving the pointer to the top edge of the window.", L"\uE838", {}, kIcon_toolbar_hover}));
+        tbRows.push_back(BuildRow({L"showToolbarWithSidebar", L"Show toolbar with sidebar", L"Keeps the toolbar showing when the sidebar is open.", L"\uE838", {}, kIcon_sidebar_panel}));
+        tbRows.push_back(BuildRow({L"showToolbarOnNewTab", L"Show toolbar on new tab", L"Keeps the toolbar showing when viewing a new tab or start page.", L"\uE838", {}, kIcon_toolbar_bar}));
+        tbRows.push_back(BuildRow({L"showAddressField", L"Always show address field", L"Keep the address field bookmark and site buttons showing without hovering.", L"\uE774", {}, kIcon_address_field}));
+        stack.Children().Append(BuildSection(L"Visibility", tbRows));
+
+        std::vector<mux::FrameworkElement> itemRows;
+        itemRows.push_back(BuildRow({L"hideSidebarButton", L"Hide sidebar button", L"Hide the sidebar toggle at the top-left of the toolbar.", L"\uE700"}));
+        itemRows.push_back(BuildRow({L"hideChatButton", L"Hide Chat button", L"Hide the Chat button at the top-right of the toolbar.", L"\uE8BD"}));
+        itemRows.push_back(BuildRow({L"hidePersonalizeButton", L"Hide Personalize button", L"Hide the Personalize button when Dia shows it in the toolbar.", L"\uE77F", {}, kIcon_advanced_colors}));
+        itemRows.push_back(BuildRow({L"hideTabSearchButton", L"Hide tab search button", L"Hide the overflow / search tabs button in the window drag header.", L"\uE721"}));
+        itemRows.push_back(BuildRow({L"hideTrafficLights", L"Hide window controls", L"Hide the minimize, maximize, and close buttons in the title bar.", L"\uE711"}));
+        itemRows.push_back(BuildRow({L"hideLoadingAnimation", L"Hide loading animation", L"Hide the loading indicator line in the address bar.", L"\uE895", {}, kIcon_loading_line}));
+        itemRows.push_back(BuildRow({L"pinnedExtensions", L"Pinned extensions shown", L"Show up to 6, 8, 10, 12 or 16 pinned extensions by the address bar instead of 4.", L"\uE8B7",
+            {{L"0", L"Default (4)"}, {L"6", L"6"}, {L"8", L"8"}, {L"10", L"10"}, {L"12", L"12"}, {L"16", L"16"}}, kIcon_extensions_puzzle}));
+        stack.Children().Append(BuildSection(L"Toolbar Items", itemRows));
+        return stack;
+    }
+
+    if (pageId == L"sidebar") {
+        std::vector<mux::FrameworkElement> sbRows;
+        sbRows.push_back(BuildRow({L"translucentSidebar", L"Translucent sidebar", L"Make the floating sidebar translucent.", L"\uE760", {}, kIcon_sidebar_panel}));
+        sbRows.push_back(BuildRow({L"sidebarGrain", L"Sidebar grain", L"Add procedural tactile texture behind the sidebar and tabs.", L"\uE760", {}, kIcon_sidebar_grain}));
+        sbRows.push_back(BuildRow({L"sidebarGrainMaterial", L"Grain texture material", L"Choose between sand, grain, denim, or paper tactile patterns.", L"\uE790",
+            {{L"sand", L"Sand"}, {L"grain", L"Fine grain"}, {L"denim", L"Denim weave"}, {L"paper", L"Paper fiber"}}, kIcon_sidebar_grain}));
+        sbRows.push_back(BuildGrainOptionsRow());
+        stack.Children().Append(BuildSection(L"Sidebar", sbRows));
+
+        std::vector<mux::FrameworkElement> tabRows;
+        tabRows.push_back(BuildRow({L"hidePinnedTabBorder", L"Hide pinned tab border", L"Remove the border outline around pinned tabs.", L"\uE7C3", {}, kIcon_pinned_tab}));
+        tabRows.push_back(BuildRow({L"arcPinnedTabs", L"Arc pinned tabs", L"On hover, show a minus to return a pinned tab to its page, or a close button when it is already there.", L"\uE718", {}, kIcon_pinned_tab}));
+        tabRows.push_back(BuildRow({L"hideTabHoverCard", L"Hide tab hover card", L"Stops the preview card from popping up when hovering over open or pinned tabs.", L"\uE7C3", {}, kIcon_tab_hover_card}));
+        tabRows.push_back(BuildRow({L"profileEmoji", L"Profile emoji", L"Show an emoji in place of each space's dot in the space switcher. Choose them in Settings \x203A Profiles.", L"\uE77F", {}, kIcon_profile_emoji}));
+        tabRows.push_back(BuildRow({L"advancedColors", L"Advanced theme selector", L"Adds \"Advanced Colors\" under Edit Profile \x203A Customize with a Light/Dark toggle, color wheel, intensity slider, and preset colors.", L"\uE790", {}, kIcon_advanced_colors}));
+        stack.Children().Append(BuildSection(L"Tabs & Themes", tabRows));
+        return stack;
+    }
+
+    if (pageId == L"pages") {
+        std::vector<mux::FrameworkElement> peekRows;
+        peekRows.push_back(BuildRow({L"peek", L"Peek link preview", L"Hold on a link or click with modifier to preview it in a card without leaving the tab.", L"\uE7A7", {}, kIcon_peek_preview}));
+        peekRows.push_back(BuildRow({L"peekTrigger", L"Peek trigger", L"How a Peek opens: Shift+click, hold on a link, Ctrl+Shift+click, or Alt+click.", L"\uE8B0",
+            {{L"shift", L"Shift+click"}, {L"hold", L"Hold on a link"}, {L"ctrlShift", L"Ctrl+Shift+click"}, {L"alt", L"Alt+click"}}, kIcon_peek_trigger}));
+        peekRows.push_back(BuildRow({L"peekAnimation", L"Peek animation", L"How the card flies in and out: Genie, Ease In/Out, or Zoom.", L"\uE7F4",
+            {{L"genie", L"Genie"}, {L"easeInOut", L"Ease In/Out"}, {L"zoom", L"Zoom"}}, kIcon_peek_motion}));
+        peekRows.push_back(BuildRow({L"peekExpand", L"Peek open as tab", L"How a Peek card becomes a tab: Blend, Dissolve, Move first, or Snap.", L"\uE740",
+            {{L"blend", L"Blend"}, {L"dissolve", L"Dissolve"}, {L"moveFirst", L"Move first"}, {L"snap", L"Snap"}}, kIcon_peek_motion}));
+        stack.Children().Append(BuildSection(L"Peek", peekRows));
+
+        std::vector<mux::FrameworkElement> navRows;
+        navRows.push_back(BuildRow({L"ctrlSpaces", L"Switch spaces with Ctrl+1-9", L"Swap Ctrl+1-9 and Alt+1-9 so Ctrl+1-9 switches spaces and Alt+1-9 switches tabs.", L"\uE765"}));
+        navRows.push_back(BuildRow({L"undoCloseTab", L"Undo closing a tab with Ctrl+Z", L"Press Ctrl+Z right after closing a tab to reopen it, until you type or click.", L"\uE7A7"}));
+        navRows.push_back(BuildRow({L"hideLinkAddress", L"Hide link address", L"Hide the hover link URL preview bubble at the bottom corner of the window.", L"\uE71B", {}, kIcon_link_address}));
+        navRows.push_back(BuildRow({L"hideHistorySuggestions", L"Hide history suggestions", L"Keep visited pages and past searches out of address and command bar suggestions. Searching, Chat and open tabs still show.", L"\uE81C"}));
+        navRows.push_back(BuildRow({L"cleanSearchBox", L"Clean search box", L"Streamline the New Tab and Command Bar into a clean single-line input.", L"\uE721"}));
+        navRows.push_back(BuildRow({L"dontPopUpDownloads", L"Don't pop up downloads", L"Stops the downloads list from opening by itself for each download.", L"\uE896"}));
+        navRows.push_back(BuildRow({L"hideUpgradeBanner", L"Hide upgrade banner", L"Hide the Chat usage and upgrade card under the command bar.", L"\uE8BD"}));
+        stack.Children().Append(BuildSection(L"Shortcuts & Search", navRows));
+        return stack;
+    }
+
+    if (pageId == L"content") {
+        std::vector<mux::FrameworkElement> lookRows;
+        lookRows.push_back(BuildRow({L"arcBoosts", L"Arc Boosts", L"Customize any website's colors, brightness/contrast/saturation, fonts, size, case, zap elements, and custom CSS/JS from the address bar.", L"\uE790", {}, kIcon_arc_boosts}));
+        lookRows.push_back(BuildRow({L"newTabPainting", L"Daily painting wallpaper", L"Display the Daily Brief's painting of the day as the New Tab page wallpaper.", L"\uEB9F", {}, kIcon_painting_frame}));
+        lookRows.push_back(BuildPaintingTintOptionsRow());
+        stack.Children().Append(BuildSection(L"Boosts & Wallpaper", lookRows));
+
+        std::vector<mux::FrameworkElement> fontRows;
+        fontRows.push_back(BuildRow({L"segoeUiVariable", L"Force Segoe UI Variable Display", L"Replaces Segoe UI, Segoe UI Variable, system-ui, and sans-serif with Segoe UI Variable Display across Dia's UI and websites.", L"\uE8D2", {}, kIcon_font_display}));
+        fontRows.push_back(BuildRow({L"notoEmoji", L"Noto emoji font everywhere", L"Use Noto Color Emoji (or Noto Emoji) instead of Segoe UI Emoji across Dia's entire UI and websites. Install the font first.", L"\uE8D2", {}, kIcon_profile_emoji}));
+        fontRows.push_back(BuildRow({L"notoEmojiFont", L"Emoji font family", L"Which Noto family to use across Dia's UI and websites: Noto Color Emoji for colour, Noto Emoji for monochrome outlines.", L"\uE790",
+            {{L"notoColor", L"Noto Color Emoji"}, {L"notoMono", L"Noto Emoji"}}, kIcon_profile_emoji}));
+        stack.Children().Append(BuildSection(L"Typography", fontRows));
+        return stack;
+    }
+
+    if (pageId == L"developer") {
+        std::vector<mux::FrameworkElement> devRows;
+        devRows.push_back(BuildRow({L"developerMode", L"Developer Mode Toolbar", L"Adds a Developer Mode toggle to the site and tab menus, with the Arc-style developer toolbar.", L"\uE756"}));
+        devRows.push_back(BuildRow({L"developerModeLocalhost", L"Developer mode for localhost", L"Treat localhost and 127.0.0.1 as being in developer mode automatically.", L"\uE774"}));
+        stack.Children().Append(BuildSection(L"Developer Tools", devRows));
+        return stack;
+    }
+
+    if (pageId == L"local") {
+        auto localPatches = LocalTweaks::GetPatches();
+        if (!localPatches.empty()) {
+            std::vector<mux::FrameworkElement> localRows;
+            for (const auto& lp : localPatches) {
+                TweakDef td;
+                td.key = lp.key;
+                td.title = lp.title;
+                td.desc = lp.detail;
+                td.glyph = lp.icon.empty() ? L"\uE74C" : lp.icon.c_str();
+                if (lp.icon.empty()) td.svgXaml = kIcon_local_tweaks;
+                for (const auto& ch : lp.choices) {
+                    td.choices.push_back({ch.first, ch.second});
+                }
+                localRows.push_back(BuildRow(td));
+            }
+            stack.Children().Append(BuildSection(L"Installed Tweaks", localRows));
+        }
+
         std::vector<mux::FrameworkElement> ltRows;
         ltRows.push_back(BuildRow({L"localTweaks", L"Local tweaks",
-            L"Load custom tweak DLLs and source packages from your local tweaks folder.", L"\uE74C"}));
+            L"Load custom tweak DLLs and source packages from your local tweaks folder.", L"\uE74C", {}, kIcon_local_tweaks}));
+
+        // Browse Local Tweaks Store row
+        {
+            muxc::Grid row;
+            row.Padding(mux::Thickness{12, 8, 12, 8});
+            row.MinHeight(40);
+            row.ColumnSpacing(12);
+            muxc::ColumnDefinition c0, c1, c2;
+            c0.Width(mux::GridLengthHelper::Auto());
+            c1.Width(mux::GridLength{1, mux::GridUnitType::Star});
+            c2.Width(mux::GridLengthHelper::Auto());
+            row.ColumnDefinitions().Append(c0);
+            row.ColumnDefinitions().Append(c1);
+            row.ColumnDefinitions().Append(c2);
+
+            auto icon = MakeRowIcon(nullptr, L"\uE774", 16.0);
+            muxc::Grid::SetColumn(icon, 0);
+            row.Children().Append(icon);
+
+            muxc::StackPanel text;
+            text.VerticalAlignment(mux::VerticalAlignment::Center);
+            muxc::TextBlock title;
+            title.Text(L"Local Tweaks Store");
+            text.Children().Append(title);
+            muxc::TextBlock d;
+            d.Text(L"Browse official and community add-ons on GitHub Pages.");
+            d.FontSize(12);
+            d.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
+            text.Children().Append(d);
+            muxc::Grid::SetColumn(text, 1);
+            row.Children().Append(text);
+
+            muxc::Button btn;
+            btn.Content(winrt::box_value(L"Open store"));
+            btn.VerticalAlignment(mux::VerticalAlignment::Center);
+            btn.Click([](auto&&, auto&&) {
+                ShellExecuteW(nullptr, L"open", L"https://jinanshm.github.io/DiaTune-ups/", nullptr, nullptr, SW_SHOWNORMAL);
+            });
+            muxc::Grid::SetColumn(btn, 2);
+            row.Children().Append(btn);
+            ltRows.push_back(row);
+        }
 
         // Open Local Folder row
         {
@@ -10504,10 +10687,7 @@ static mux::FrameworkElement BuildPage(const NavHook& hook) {
             row.ColumnDefinitions().Append(c1);
             row.ColumnDefinitions().Append(c2);
 
-            muxc::FontIcon icon;
-            icon.Glyph(L"\uED25");
-            icon.FontSize(16);
-            icon.VerticalAlignment(mux::VerticalAlignment::Center);
+            auto icon = MakeRowIcon(nullptr, L"\uED25", 16.0);
             muxc::Grid::SetColumn(icon, 0);
             row.Children().Append(icon);
 
@@ -10549,10 +10729,7 @@ static mux::FrameworkElement BuildPage(const NavHook& hook) {
             row.ColumnDefinitions().Append(c1);
             row.ColumnDefinitions().Append(c2);
 
-            muxc::FontIcon icon;
-            icon.Glyph(item.status == L"loaded" ? L"\uE73E" : L"\uE783");
-            icon.FontSize(15);
-            icon.VerticalAlignment(mux::VerticalAlignment::Center);
+            auto icon = MakeRowIcon(nullptr, item.status == L"loaded" ? L"\uE73E" : L"\uE783", 15.0);
             muxc::Grid::SetColumn(icon, 0);
             row.Children().Append(icon);
 
@@ -10583,15 +10760,78 @@ static mux::FrameworkElement BuildPage(const NavHook& hook) {
             ltRows.push_back(row);
         }
 
-        stack.Children().Append(BuildSection(L"Local Tweaks", ltRows));
+        stack.Children().Append(BuildSection(L"Manage", ltRows));
+        return stack;
     }
 
-    // 8. Actions
-    stack.Children().Append(BuildActionsSection());
+    // Root Tune-ups hub: concise preset + breadcrumb category rows + updates + actions.
+    stack.Children().Append(BuildPresetSection());
 
-    scroll.Content(stack);
+    std::vector<mux::FrameworkElement> catRows;
+    catRows.push_back(MakeCategoryNavRow(kIcon_window_frame, L"\uE7F4", L"Window & Appearance",
+        L"Frame, corners, material, and display awake", L"window", navigate));
+    catRows.push_back(MakeCategoryNavRow(kIcon_toolbar_bar, L"\uE838", L"Toolbar",
+        L"Auto-hide, address bar, and toolbar items", L"toolbar", navigate));
+    catRows.push_back(MakeCategoryNavRow(kIcon_sidebar_panel, L"\uE760", L"Sidebar & Tabs",
+        L"Translucency, grain texture, tabs, and themes", L"sidebar", navigate));
+    catRows.push_back(MakeCategoryNavRow(kIcon_peek_preview, L"\uE7A7", L"Pages & Navigation",
+        L"Peek previews, shortcuts, search, and downloads", L"pages", navigate));
+    catRows.push_back(MakeCategoryNavRow(kIcon_arc_boosts, L"\uE8D2", L"Content & Fonts",
+        L"Boosts, daily painting wallpaper, and typography", L"content", navigate));
+    catRows.push_back(MakeCategoryNavRow(nullptr, L"\uE756", L"Developer Tools",
+        L"Developer toolbar and localhost mode", L"developer", navigate));
+    catRows.push_back(MakeCategoryNavRow(kIcon_local_tweaks, L"\uE74C", L"Local Tweaks",
+        L"Custom add-ons, installed status, and store", L"local", navigate));
+    stack.Children().Append(BuildSection(L"Categories", catRows));
+
+    stack.Children().Append(BuildDiaTuneupsSection());
+    stack.Children().Append(BuildActionsSection());
+    return stack;
+}
+
+static mux::FrameworkElement BuildPage(const NavHook& hook) {
+    (void)hook;
+    EnsureCardLook();
+
+    muxc::Grid root;
+    root.Padding(mux::Thickness{24, 44, 24, 24});
+    muxc::RowDefinition r0, r1;
+    r0.Height(mux::GridLengthHelper::Auto());
+    r1.Height(mux::GridLength{1, mux::GridUnitType::Star});
+    root.RowDefinitions().Append(r0);
+    root.RowDefinitions().Append(r1);
+
+    muxc::ContentControl headerHost;
+    headerHost.HorizontalContentAlignment(mux::HorizontalAlignment::Stretch);
+    muxc::Grid::SetRow(headerHost, 0);
+    root.Children().Append(headerHost);
+
+    muxc::ScrollViewer scroll;
+    scroll.Margin(mux::Thickness{0, 0, -24, 0});
+    scroll.Padding(mux::Thickness{0, 0, 24, 0});
+    scroll.HorizontalScrollBarVisibility(muxc::ScrollBarVisibility::Disabled);
+    scroll.VerticalScrollBarVisibility(muxc::ScrollBarVisibility::Auto);
+    muxc::Grid::SetRow(scroll, 1);
     root.Children().Append(scroll);
-    SyncToggles();
+
+    auto navigate = std::make_shared<std::function<void(const std::wstring&)>>();
+    auto headerWeak = winrt::make_weak(headerHost);
+    auto scrollWeak = winrt::make_weak(scroll);
+    *navigate = [headerWeak, scrollWeak, navigate](const std::wstring& pageId) {
+        auto h = headerWeak.get();
+        auto s = scrollWeak.get();
+        if (!h || !s) return;
+        t_activeTuneupsPage = pageId;
+        t_syncing = true;
+        t_toggles.clear();
+        t_choices.clear();
+        h.Content(BuildBreadcrumbHeader(TuneupsSubPageTitle(pageId), navigate));
+        s.Content(BuildTuneupsPageContent(pageId, navigate));
+        s.ChangeView(nullptr, 0.0, nullptr, true);
+        SyncToggles();
+    };
+
+    (*navigate)(t_activeTuneupsPage);
     return root;
 }
 
