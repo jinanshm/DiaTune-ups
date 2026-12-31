@@ -554,7 +554,7 @@ void Init() {
 
 void Tick() {
     if (!g_initialized.load()) Init();
-    if (!IsEnabled() || Engine_SafeMode() || g_localSafeMode.load()) return;
+    if (!Engine_TweakOn(L"localTweaks") || Engine_SafeMode() || g_localSafeMode.load()) return;
 
     std::lock_guard<std::recursive_mutex> lk(g_mx);
     for (auto& m : g_modules) {
@@ -577,7 +577,7 @@ void Tick() {
 }
 
 void ElementAdded(const std::wstring& name) {
-    if (!IsEnabled() || Engine_SafeMode() || g_localSafeMode.load()) return;
+    if (!Engine_TweakOn(L"localTweaks") || Engine_SafeMode() || g_localSafeMode.load()) return;
     std::lock_guard<std::recursive_mutex> lk(g_mx);
     for (auto& m : g_modules) {
         if (m.mod && m.fnAdded) {
@@ -587,7 +587,7 @@ void ElementAdded(const std::wstring& name) {
 }
 
 void NotifyApply(const std::wstring& key, bool on, const std::wstring& value) {
-    if (!IsEnabled() || Engine_SafeMode() || g_localSafeMode.load()) return;
+    if (!Engine_TweakOn(L"localTweaks") || Engine_SafeMode() || g_localSafeMode.load()) return;
     std::string ukey = WideToUtf8(key);
     std::lock_guard<std::recursive_mutex> lk(g_mx);
     for (auto& m : g_modules) {

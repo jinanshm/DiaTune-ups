@@ -142,6 +142,16 @@ std::string Narrow(const std::wstring& s) {
 
 // ---- HTTP -----------------------------------------------------------------
 
+bool EnsureWinsock() {
+    static std::once_flag s_wsaOnce;
+    static bool s_ok = false;
+    std::call_once(s_wsaOnce, []() {
+        WSADATA wsa{};
+        s_ok = (WSAStartup(MAKEWORD(2, 2), &wsa) == 0);
+    });
+    return s_ok;
+}
+
 // A WinHTTP session, used for the REST calls.
 struct Http {
     HINTERNET session = nullptr;
@@ -155,8 +165,7 @@ struct Http {
     bool Open(int port) {
         // Fast 50ms TCP probe on loopback so a closed DevTools port never
         // stalls the worker thread for seconds.
-        WSADATA wsa{};
-        if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) {
+        if (EnsureWinsock()) {
             SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
             if (s != INVALID_SOCKET) {
                 u_long nb = 1;
@@ -228,8 +237,7 @@ struct Socket {
 
     bool ConnectTo(const std::string& host, int port, const std::string& path,
                     const std::string& origin) {
-        WSADATA wsa;
-        if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return false;
+        if (!EnsureWinsock()) return false;
 
         fd = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
         if (fd == INVALID_SOCKET) return false;
@@ -426,6 +434,12 @@ bool DecodeBase64(const std::string& text, std::vector<unsigned char>& out) {
             out.push_back(static_cast<unsigned char>((values[2] << 6) | values[3]));
             count = 0;
         }
+    }
+    if (count == 2) {
+        out.push_back(static_cast<unsigned char>((values[0] << 2) | (values[1] >> 4)));
+    } else if (count == 3) {
+        out.push_back(static_cast<unsigned char>((values[0] << 2) | (values[1] >> 4)));
+        out.push_back(static_cast<unsigned char>((values[1] << 4) | (values[2] >> 2)));
     }
     return true;
 }

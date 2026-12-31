@@ -4,18 +4,25 @@
 ' the target:  wscript.exe "C:\path\to\DiaTweaks-Windows\diatweaks.vbs" launch
 
 Option Explicit
-Dim sh, fso, root, cli, ps, cmd, args, i
+Dim sh, fso, root, cli, ps, pwshPath, winPsPath, cmd, args, i
 
 Set sh = CreateObject("WScript.Shell")
 Set fso = CreateObject("Scripting.FileSystemObject")
 root = fso.GetParentFolderName(WScript.ScriptFullName)
 cli = root & "\cli\diatweaks.ps1"
 
-' Prefer PowerShell 7, then fall back to the built-in Windows PowerShell 5.1.
-ps = "pwsh.exe"
-If sh.ExpandEnvironmentStrings("%ProgramFiles%\PowerShell\7\pwsh.exe") <> "" Then
-    If fso.FileExists(sh.ExpandEnvironmentStrings("%ProgramFiles%\PowerShell\7\pwsh.exe")) Then
-        ps = """" & sh.ExpandEnvironmentStrings("%ProgramFiles%\PowerShell\7\pwsh.exe") & """"
+' Prefer PowerShell 7 if installed, otherwise fall back reliably to Windows PowerShell 5.1.
+winPsPath = sh.ExpandEnvironmentStrings("%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe")
+If fso.FileExists(winPsPath) Then
+    ps = """" & winPsPath & """"
+Else
+    ps = "powershell.exe"
+End If
+
+pwshPath = sh.ExpandEnvironmentStrings("%ProgramFiles%\PowerShell\7\pwsh.exe")
+If pwshPath <> "" Then
+    If fso.FileExists(pwshPath) Then
+        ps = """" & pwshPath & """"
     End If
 End If
 

@@ -170,11 +170,43 @@ using MapCharacters1Fn = HRESULT(STDMETHODCALLTYPE*)(
     IDWriteFontCollection*, WCHAR const*, DWRITE_FONT_AXIS_VALUE const*, UINT32,
     UINT32*, FLOAT*, IDWriteFontFace5**);
 
+template <typename Fn>
+struct VtableMap {
+    static constexpr int kCap = 16;
+    struct Entry {
+        void** vt;
+        Fn fn;
+    };
+    Entry entries[kCap]{};
+    std::atomic<int> count{0};
+
+    Fn Find(void** vt) const {
+        const int n = count.load(std::memory_order_acquire);
+        for (int i = 0; i < n; ++i) {
+            if (entries[i].vt == vt) return entries[i].fn;
+        }
+        return nullptr;
+    }
+
+    // Must be called while holding g_dwMx, before patching the vtable slot.
+    void Record(void** vt, Fn fn) {
+        if (!vt || !fn) return;
+        const int n = count.load(std::memory_order_relaxed);
+        for (int i = 0; i < n; ++i) {
+            if (entries[i].vt == vt) return;
+        }
+        if (n < kCap) {
+            entries[n] = {vt, fn};
+            count.store(n + 1, std::memory_order_release);
+        }
+    }
+};
+
 std::mutex g_dwMx;
-std::map<void**, FindFamilyNameFn> g_origFindFamily;
-std::map<void**, GetMatchingFontsFn> g_origGetMatching;
-std::map<void**, MapCharactersFn> g_origMapChars;
-std::map<void**, MapCharacters1Fn> g_origMapChars1;
+VtableMap<FindFamilyNameFn> g_origFindFamily;
+VtableMap<GetMatchingFontsFn> g_origGetMatching;
+VtableMap<MapCharactersFn> g_origMapChars;
+VtableMap<MapCharacters1Fn> g_origMapChars1;
 std::set<void**> g_patchedCollections;
 std::set<void**> g_patchedFallbacks;
 
@@ -210,34 +242,22 @@ bool PatchVtableSlot(void** vt, size_t slot, void* hook, void** outOrig) {
 
 FindFamilyNameFn OrigFindFor(IDWriteFontCollection* self) {
     if (!self) return nullptr;
-    void** vt = *reinterpret_cast<void***>(self);
-    std::lock_guard<std::mutex> lock(g_dwMx);
-    auto it = g_origFindFamily.find(vt);
-    return (it != g_origFindFamily.end()) ? it->second : nullptr;
+    return g_origFindFamily.Find(*reinterpret_cast<void***>(self));
 }
 
 GetMatchingFontsFn OrigGetMatchingFor(IDWriteFontCollection2* self) {
     if (!self) return nullptr;
-    void** vt = *reinterpret_cast<void***>(self);
-    std::lock_guard<std::mutex> lock(g_dwMx);
-    auto it = g_origGetMatching.find(vt);
-    return (it != g_origGetMatching.end()) ? it->second : nullptr;
+    return g_origGetMatching.Find(*reinterpret_cast<void***>(self));
 }
 
 MapCharactersFn OrigMapCharsFor(IDWriteFontFallback* self) {
     if (!self) return nullptr;
-    void** vt = *reinterpret_cast<void***>(self);
-    std::lock_guard<std::mutex> lock(g_dwMx);
-    auto it = g_origMapChars.find(vt);
-    return (it != g_origMapChars.end()) ? it->second : nullptr;
+    return g_origMapChars.Find(*reinterpret_cast<void***>(self));
 }
 
 MapCharacters1Fn OrigMapChars1For(IDWriteFontFallback1* self) {
     if (!self) return nullptr;
-    void** vt = *reinterpret_cast<void***>(self);
-    std::lock_guard<std::mutex> lock(g_dwMx);
-    auto it = g_origMapChars1.find(vt);
-    return (it != g_origMapChars1.end()) ? it->second : nullptr;
+    return g_origMapChars1.Find(*reinterpret_cast<void***>(self));
 }
 
 bool FontFamilyIsSegoeUiEmoji(IDWriteFont* font) {
@@ -630,21 +650,29 @@ void PatchCollectionObject(IDWriteFontCollection* coll) {
         g_patchedCollections.insert(vt);
     }
 
-    void* origFind = nullptr;
-    if (PatchVtableSlot(vt, 5, reinterpret_cast<void*>(&HookedFindFamilyName), &origFind)) {
-        std::lock_guard<std::mutex> lock(g_dwMx);
-        g_origFindFamily[vt] = reinterpret_cast<FindFamilyNameFn>(origFind);
-        FLog(L"fonts: hooked IDWriteFontCollection::FindFamilyName (vt=%p)", vt);
+    // Record the original function pointer BEFORE replacing the vtable slot
+    // so concurrent DirectWrite callers never see orig == nullptr.
+    if (vt[5] != reinterpret_cast<void*>(&HookedFindFamilyName)) {
+        {
+            std::lock_guard<std::mutex> lock(g_dwMx);
+            g_origFindFamily.Record(vt, reinterpret_cast<FindFamilyNameFn>(vt[5]));
+        }
+        if (PatchVtableSlot(vt, 5, reinterpret_cast<void*>(&HookedFindFamilyName), nullptr)) {
+            FLog(L"fonts: hooked IDWriteFontCollection::FindFamilyName (vt=%p)", vt);
+        }
     }
 
     ComPtr<IDWriteFontCollection2> c2;
     if (SUCCEEDED(coll->QueryInterface(__uuidof(IDWriteFontCollection2), &c2)) && c2) {
         void** vt2 = *reinterpret_cast<void***>(c2.Get());
-        void* origGm = nullptr;
-        if (PatchVtableSlot(vt2, 10, reinterpret_cast<void*>(&HookedGetMatchingFonts), &origGm)) {
-            std::lock_guard<std::mutex> lock(g_dwMx);
-            g_origGetMatching[vt2] = reinterpret_cast<GetMatchingFontsFn>(origGm);
-            FLog(L"fonts: hooked IDWriteFontCollection2::GetMatchingFonts (vt=%p)", vt2);
+        if (vt2[10] != reinterpret_cast<void*>(&HookedGetMatchingFonts)) {
+            {
+                std::lock_guard<std::mutex> lock(g_dwMx);
+                g_origGetMatching.Record(vt2, reinterpret_cast<GetMatchingFontsFn>(vt2[10]));
+            }
+            if (PatchVtableSlot(vt2, 10, reinterpret_cast<void*>(&HookedGetMatchingFonts), nullptr)) {
+                FLog(L"fonts: hooked IDWriteFontCollection2::GetMatchingFonts (vt=%p)", vt2);
+            }
         }
     }
 }
@@ -658,21 +686,27 @@ void PatchFallbackObject(IDWriteFontFallback* fb) {
         g_patchedFallbacks.insert(vt);
     }
 
-    void* origMc = nullptr;
-    if (PatchVtableSlot(vt, 3, reinterpret_cast<void*>(&HookedMapCharacters), &origMc)) {
-        std::lock_guard<std::mutex> lock(g_dwMx);
-        g_origMapChars[vt] = reinterpret_cast<MapCharactersFn>(origMc);
-        FLog(L"fonts: hooked IDWriteFontFallback::MapCharacters (vt=%p)", vt);
+    if (vt[3] != reinterpret_cast<void*>(&HookedMapCharacters)) {
+        {
+            std::lock_guard<std::mutex> lock(g_dwMx);
+            g_origMapChars.Record(vt, reinterpret_cast<MapCharactersFn>(vt[3]));
+        }
+        if (PatchVtableSlot(vt, 3, reinterpret_cast<void*>(&HookedMapCharacters), nullptr)) {
+            FLog(L"fonts: hooked IDWriteFontFallback::MapCharacters (vt=%p)", vt);
+        }
     }
 
     ComPtr<IDWriteFontFallback1> fb1;
     if (SUCCEEDED(fb->QueryInterface(__uuidof(IDWriteFontFallback1), &fb1)) && fb1) {
         void** vt1 = *reinterpret_cast<void***>(fb1.Get());
-        void* origMc1 = nullptr;
-        if (PatchVtableSlot(vt1, 4, reinterpret_cast<void*>(&HookedMapCharacters1), &origMc1)) {
-            std::lock_guard<std::mutex> lock(g_dwMx);
-            g_origMapChars1[vt1] = reinterpret_cast<MapCharacters1Fn>(origMc1);
-            FLog(L"fonts: hooked IDWriteFontFallback1::MapCharacters (vt=%p)", vt1);
+        if (vt1[4] != reinterpret_cast<void*>(&HookedMapCharacters1)) {
+            {
+                std::lock_guard<std::mutex> lock(g_dwMx);
+                g_origMapChars1.Record(vt1, reinterpret_cast<MapCharacters1Fn>(vt1[4]));
+            }
+            if (PatchVtableSlot(vt1, 4, reinterpret_cast<void*>(&HookedMapCharacters1), nullptr)) {
+                FLog(L"fonts: hooked IDWriteFontFallback1::MapCharacters (vt=%p)", vt1);
+            }
         }
     }
 }
@@ -871,7 +905,7 @@ std::string BuildWebFontScript(bool segoeVar, bool notoEmoji, bool notoMono) {
         js += "      var el=pending[j],ff=styles[j];";
         js += "      if(/Emoji|Noto/i.test(ff))continue;";
         js += "      saved.set(el,[el.style.getPropertyValue('font-family'),el.style.getPropertyPriority('font-family')]);";
-        js += "      touched.push(new WeakRef?new WeakRef(el):null);";
+        js += "      touched.push(window.WeakRef?new WeakRef(el):null);";
         js += "      el.style.setProperty('font-family',ff?(ff+', '+CHAIN):CHAIN,el.style.getPropertyPriority('font-family')||'');";
         js += "    }";
         js += "  }catch(e){}";
@@ -961,7 +995,7 @@ void WebFontsWorker() {
             }
         }
 
-        Sleep(2000);
+        Sleep(loggedPortMissing ? 10000 : 2000);
     }
 }
 

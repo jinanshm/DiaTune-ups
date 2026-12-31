@@ -667,8 +667,15 @@ function Write-XamlConfig {
         $needsCopy = -not (Test-Path -LiteralPath $stateChangelog)
         if (-not $needsCopy) {
             try {
-                $needsCopy = (Get-Item -LiteralPath $repoChangelog).LastWriteTimeUtc -gt
-                    (Get-Item -LiteralPath $stateChangelog).LastWriteTimeUtc
+                $srcInfo = Get-Item -LiteralPath $repoChangelog
+                $dstInfo = Get-Item -LiteralPath $stateChangelog
+                if ($srcInfo.Length -ne $dstInfo.Length) {
+                    $needsCopy = $true
+                } else {
+                    $srcHash = (Get-FileHash -LiteralPath $repoChangelog -Algorithm SHA256).Hash
+                    $dstHash = (Get-FileHash -LiteralPath $stateChangelog -Algorithm SHA256).Hash
+                    $needsCopy = ($srcHash -ne $dstHash)
+                }
             } catch {
                 $needsCopy = $true
             }

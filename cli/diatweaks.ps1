@@ -479,8 +479,50 @@ try {
             Invoke-Launch
         }
         'update' {
-            $updateScript = Join-Path (Split-Path -Parent $PSScriptRoot) 'scripts\update.ps1'
-            & powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File $updateScript
+            $installRoot = Split-Path -Parent $PSScriptRoot
+            $updateScript = Join-Path $installRoot 'scripts\update.ps1'
+            if (-not (Test-Path -LiteralPath $updateScript -PathType Leaf)) {
+                throw "Updater script is missing: $updateScript"
+            }
+            $updateArgs = @('-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $updateScript, '-InstallRoot', $installRoot)
+            for ($i = 0; $i -lt $names.Count; $i++) {
+                $arg = $names[$i]
+                switch ($arg.ToLowerInvariant()) {
+                    { $_ -in @('--check', '-check', '-checkonly', '--check-only') } {
+                        $updateArgs += '-CheckOnly'
+                    }
+                    { $_ -in @('--force', '-force') } {
+                        $updateArgs += '-Force'
+                    }
+                    { $_ -in @('--no-restart-watcher', '-norestartwatcher') } {
+                        $updateArgs += '-NoRestartWatcher'
+                    }
+                    { $_ -in @('--mode', '-mode') } {
+                        if ($i + 1 -ge $names.Count) { throw "Missing value for $arg (use: auto, git, or release)." }
+                        $updateArgs += @('-Mode', $names[++$i])
+                    }
+                    { $_ -in @('--tag', '-tag', '-targettag') } {
+                        if ($i + 1 -ge $names.Count) { throw "Missing value for $arg." }
+                        $updateArgs += @('-TargetTag', $names[++$i])
+                    }
+                    { $_ -in @('--repo', '-repo') } {
+                        if ($i + 1 -ge $names.Count) { throw "Missing value for $arg." }
+                        $updateArgs += @('-Repo', $names[++$i])
+                    }
+                    { $_ -in @('--branch', '-branch') } {
+                        if ($i + 1 -ge $names.Count) { throw "Missing value for $arg." }
+                        $updateArgs += @('-Branch', $names[++$i])
+                    }
+                    { $_ -in @('--zip', '-zip', '-zippath') } {
+                        if ($i + 1 -ge $names.Count) { throw "Missing value for $arg." }
+                        $updateArgs += @('-ZipPath', $names[++$i])
+                    }
+                    default {
+                        throw "Unknown update option '$arg'. Supported: --check, --force, --mode <auto|git|release>, --tag <tag>, --repo <owner/repo>, --branch <branch>."
+                    }
+                }
+            }
+            & powershell.exe @updateArgs
             if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
         }
         'local' {

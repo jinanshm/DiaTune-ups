@@ -577,6 +577,35 @@ static LSTATUS CallRealRegGetValueW(HKEY hKey, LPCWSTR lpSubKey, LPCWSTR lpValue
 
 static std::mutex g_themeKeyMx;
 static std::set<HKEY> g_personalizeKeys;
+static std::atomic<size_t> g_personalizeKeyCount{0};
+
+static bool ContainsAsciiNoCaseLenW(const wchar_t* hay, size_t hayLen,
+                                    const wchar_t* needle, size_t needleLen) {
+    if (!hay || needleLen == 0 || hayLen < needleLen) return false;
+    const size_t limit = hayLen - needleLen;
+    for (size_t i = 0; i <= limit; ++i) {
+        bool match = true;
+        for (size_t j = 0; j < needleLen; ++j) {
+            wchar_t a = hay[i + j];
+            wchar_t b = needle[j];
+            if (a >= L'A' && a <= L'Z') a += (L'a' - L'A');
+            if (a != b) { match = false; break; }
+        }
+        if (match) return true;
+    }
+    return false;
+}
+
+static bool EqualsAsciiNoCaseLenW(const wchar_t* s, size_t len,
+                                  const wchar_t* needle, size_t needleLen) {
+    if (!s || len != needleLen) return false;
+    for (size_t i = 0; i < needleLen; ++i) {
+        wchar_t a = s[i];
+        if (a >= L'A' && a <= L'Z') a += (L'a' - L'A');
+        if (a != needle[i]) return false;
+    }
+    return true;
+}
 
 static bool IsThemeRegValueW(const wchar_t* name) {
     if (!name) return false;
@@ -592,24 +621,41 @@ static bool IsThemeRegValueA(const char* name) {
 
 static bool SubKeyIsPersonalize(const wchar_t* sub) {
     if (!sub || !*sub) return false;
-    std::wstring s(sub);
-    for (auto& c : s) c = static_cast<wchar_t>(towlower(c));
-    return s.find(L"themes\\personalize") != std::wstring::npos;
+    static constexpr wchar_t kNeedle[] = L"themes\\personalize";
+    return ContainsAsciiNoCaseLenW(sub, wcslen(sub), kNeedle, _countof(kNeedle) - 1);
 }
 
 static bool SubKeyIsPersonalizeA(const char* sub) {
     if (!sub || !*sub) return false;
-    std::string s(sub);
-    for (auto& c : s) c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-    return s.find("themes\\personalize") != std::string::npos;
+    static constexpr char kNeedle[] = "themes\\personalize";
+    constexpr size_t needleLen = sizeof(kNeedle) - 1;
+    const size_t hayLen = strlen(sub);
+    if (hayLen < needleLen) return false;
+    const size_t limit = hayLen - needleLen;
+    for (size_t i = 0; i <= limit; ++i) {
+        bool match = true;
+        for (size_t j = 0; j < needleLen; ++j) {
+            unsigned char a = static_cast<unsigned char>(sub[i + j]);
+            if (a >= 'A' && a <= 'Z') a += ('a' - 'A');
+            if (static_cast<char>(a) != kNeedle[j]) { match = false; break; }
+        }
+        if (match) return true;
+    }
+    return false;
+}
+
+static void TrackPersonalizeKey(HKEY hKey) {
+    std::lock_guard<std::mutex> lk(g_themeKeyMx);
+    if (g_personalizeKeys.insert(hKey).second) {
+        g_personalizeKeyCount.store(g_personalizeKeys.size(), std::memory_order_relaxed);
+    }
 }
 
 static LSTATUS WINAPI HookRegOpenKeyExW(HKEY hKey, LPCWSTR lpSubKey, DWORD ulOptions,
                                          REGSAM samDesired, PHKEY phkResult) {
     LSTATUS st = g_origRegOpenKeyExW(hKey, lpSubKey, ulOptions, samDesired, phkResult);
     if (st == ERROR_SUCCESS && phkResult && *phkResult && SubKeyIsPersonalize(lpSubKey)) {
-        std::lock_guard<std::mutex> lk(g_themeKeyMx);
-        g_personalizeKeys.insert(*phkResult);
+        TrackPersonalizeKey(*phkResult);
     }
     return st;
 }
@@ -618,8 +664,7 @@ static LSTATUS WINAPI HookRegOpenKeyExA(HKEY hKey, LPCSTR lpSubKey, DWORD ulOpti
                                          REGSAM samDesired, PHKEY phkResult) {
     LSTATUS st = g_origRegOpenKeyExA(hKey, lpSubKey, ulOptions, samDesired, phkResult);
     if (st == ERROR_SUCCESS && phkResult && *phkResult && SubKeyIsPersonalizeA(lpSubKey)) {
-        std::lock_guard<std::mutex> lk(g_themeKeyMx);
-        g_personalizeKeys.insert(*phkResult);
+        TrackPersonalizeKey(*phkResult);
     }
     return st;
 }
@@ -630,21 +675,23 @@ static LSTATUS WINAPI HookRegOpenKeyTransactedW(HKEY hKey, LPCWSTR lpSubKey, DWO
     LSTATUS st = g_origRegOpenKeyTransactedW(hKey, lpSubKey, ulOptions, samDesired, phkResult,
                                              hTransaction, reserved);
     if (st == ERROR_SUCCESS && phkResult && *phkResult && SubKeyIsPersonalize(lpSubKey)) {
-        std::lock_guard<std::mutex> lk(g_themeKeyMx);
-        g_personalizeKeys.insert(*phkResult);
+        TrackPersonalizeKey(*phkResult);
     }
     return st;
 }
 
 static bool IsPersonalizeKey(HKEY hKey) {
+    if (g_personalizeKeyCount.load(std::memory_order_relaxed) == 0) return false;
     std::lock_guard<std::mutex> lk(g_themeKeyMx);
     return g_personalizeKeys.find(hKey) != g_personalizeKeys.end();
 }
 
 static LSTATUS WINAPI HookRegCloseKey(HKEY hKey) {
-    if (hKey) {
+    if (hKey && g_personalizeKeyCount.load(std::memory_order_relaxed) != 0) {
         std::lock_guard<std::mutex> lk(g_themeKeyMx);
-        g_personalizeKeys.erase(hKey);
+        if (g_personalizeKeys.erase(hKey) > 0) {
+            g_personalizeKeyCount.store(g_personalizeKeys.size(), std::memory_order_relaxed);
+        }
     }
     return g_origRegCloseKey(hKey);
 }
@@ -756,10 +803,12 @@ static FnSHRegGetValueW g_origSHRegGetValueW = nullptr;
 
 static bool UnicodeIsPersonalize(const NtUnicodeString* name, HANDLE rootDir) {
     if (!name || !name->Buffer || name->Length == 0) return false;
-    std::wstring s(name->Buffer, name->Length / sizeof(wchar_t));
-    for (auto& c : s) c = static_cast<wchar_t>(towlower(c));
-    if (s.find(L"themes\\personalize") != std::wstring::npos) return true;
-    if (s == L"personalize" && rootDir && IsPersonalizeKey(reinterpret_cast<HKEY>(rootDir))) return true;
+    const size_t len = name->Length / sizeof(wchar_t);
+    static constexpr wchar_t kFullNeedle[] = L"themes\\personalize";
+    static constexpr wchar_t kLeafNeedle[] = L"personalize";
+    if (ContainsAsciiNoCaseLenW(name->Buffer, len, kFullNeedle, _countof(kFullNeedle) - 1)) return true;
+    if (rootDir && EqualsAsciiNoCaseLenW(name->Buffer, len, kLeafNeedle, _countof(kLeafNeedle) - 1) &&
+        IsPersonalizeKey(reinterpret_cast<HKEY>(rootDir))) return true;
     return false;
 }
 
@@ -768,8 +817,7 @@ static NtStatus NTAPI HookNtOpenKey(PHANDLE KeyHandle, ACCESS_MASK DesiredAccess
     NtStatus st = g_origNtOpenKey(KeyHandle, DesiredAccess, ObjectAttributes);
     if (st == 0 && KeyHandle && *KeyHandle && ObjectAttributes &&
         UnicodeIsPersonalize(ObjectAttributes->ObjectName, ObjectAttributes->RootDirectory)) {
-        std::lock_guard<std::mutex> lk(g_themeKeyMx);
-        g_personalizeKeys.insert(reinterpret_cast<HKEY>(*KeyHandle));
+        TrackPersonalizeKey(reinterpret_cast<HKEY>(*KeyHandle));
     }
     return st;
 }
@@ -779,8 +827,7 @@ static NtStatus NTAPI HookNtOpenKeyEx(PHANDLE KeyHandle, ACCESS_MASK DesiredAcce
     NtStatus st = g_origNtOpenKeyEx(KeyHandle, DesiredAccess, ObjectAttributes, OpenOptions);
     if (st == 0 && KeyHandle && *KeyHandle && ObjectAttributes &&
         UnicodeIsPersonalize(ObjectAttributes->ObjectName, ObjectAttributes->RootDirectory)) {
-        std::lock_guard<std::mutex> lk(g_themeKeyMx);
-        g_personalizeKeys.insert(reinterpret_cast<HKEY>(*KeyHandle));
+        TrackPersonalizeKey(reinterpret_cast<HKEY>(*KeyHandle));
     }
     return st;
 }
@@ -4860,21 +4907,31 @@ int GetActiveThemeMode() {
 // --remote-debugging-port) ListTargets fails and this is a no-op.
 void WebThemeWorker() {
     constexpr int kDevToolsPort = 9222;
+    bool hadAnySessions = false;
+    bool portMissing = false;
     while (true) {
         int mode = (g_enabled.load() || Engine_GlobalThemeMode() != 0) ? g_webThemeMode.load() : 0;
-        std::vector<Cdp::Target> targets;
-        if (Cdp::ListTargets(kDevToolsPort, targets)) {
-            std::vector<std::wstring> liveIds;
-            for (const auto& t : targets) {
-                if (t.type != L"page" || t.id.empty()) continue;
-                liveIds.push_back(t.id);
-                // Pinned sessions keep the override alive; one-shot sends
-                // would be cleared when their connection closes.
-                Cdp::SetEmulatedColorSchemePinned(kDevToolsPort, t.id, mode);
+        if (mode != 0 || hadAnySessions) {
+            std::vector<Cdp::Target> targets;
+            if (Cdp::ListTargets(kDevToolsPort, targets)) {
+                portMissing = false;
+                std::vector<std::wstring> liveIds;
+                bool anyLive = false;
+                for (const auto& t : targets) {
+                    if (t.type != L"page" || t.id.empty()) continue;
+                    liveIds.push_back(t.id);
+                    anyLive = true;
+                    // Pinned sessions keep the override alive; one-shot sends
+                    // would be cleared when their connection closes.
+                    Cdp::SetEmulatedColorSchemePinned(kDevToolsPort, t.id, mode);
+                }
+                Cdp::ReleaseStalePinnedSessions(liveIds);
+                hadAnySessions = (mode != 0) && anyLive;
+            } else {
+                portMissing = true;
             }
-            Cdp::ReleaseStalePinnedSessions(liveIds);
         }
-        Sleep(700);
+        Sleep(portMissing ? 3000 : 700);
     }
 }
 

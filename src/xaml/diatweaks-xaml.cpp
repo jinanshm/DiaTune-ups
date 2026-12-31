@@ -1638,19 +1638,9 @@ bool Engine_TweakOn(const std::wstring& key) {
 }
 
 std::wstring Engine_TweakValue(const std::wstring& key) {
-    wchar_t val[128]{};
-    if (key == L"peekAnimation") {
-        GetPrivateProfileStringW(L"tweaks", L"peekAnimation", L"genie", val, _countof(val), g_configPath);
-        return val;
-    }
-    if (key == L"peekTrigger") {
-        GetPrivateProfileStringW(L"tweaks", L"peekTrigger", L"shift", val, _countof(val), g_configPath);
-        return val;
-    }
-    if (key == L"peekExpand") {
-        GetPrivateProfileStringW(L"tweaks", L"peekExpand", L"blend", val, _countof(val), g_configPath);
-        return val;
-    }
+    if (key == L"peekAnimation") return g_cfg.peekAnimation;
+    if (key == L"peekTrigger") return g_cfg.peekTrigger;
+    if (key == L"peekExpand") return g_cfg.peekExpand;
     if (key == L"sidebarGrainMaterial") {
         return g_cfg.sidebarGrainMaterial;
     }
@@ -1661,6 +1651,7 @@ std::wstring Engine_TweakValue(const std::wstring& key) {
         return g_cfg.themeMode;
     }
     if (LocalTweaks::HasKey(key)) {
+        wchar_t val[128]{};
         std::wstring def = LocalTweaks::GetDefaultValue(key);
         GetPrivateProfileStringW(L"tweaks", key.c_str(), def.c_str(), val, _countof(val), g_configPath);
         return val;
@@ -6361,7 +6352,7 @@ static void SyncWebSegoeUiVariable(bool varOn, bool notoOn, bool notoMono) {
     }
 }
 
-static void SetThemeFontResourceKeys(const muxm::FontFamily& font) {
+static void SetThemeFontResourceKeys(const muxm::FontFamily& font, const muxm::FontFamily& textInputFont) {
     static const wchar_t* kKeys[] = {
         L"ContentControlThemeFontFamily",
         L"TextControlThemeFontFamily",
@@ -6383,19 +6374,42 @@ static void SetThemeFontResourceKeys(const muxm::FontFamily& font) {
     try {
         auto res = mux::Application::Current().Resources();
         auto boxed = winrt::box_value(font);
+        auto boxedInput = winrt::box_value(textInputFont);
         for (const wchar_t* key : kKeys) {
-            res.Insert(winrt::box_value(key), boxed);
+            const bool isTextCtrl = (wcscmp(key, L"TextControlThemeFontFamily") == 0);
+            res.Insert(winrt::box_value(key), isTextCtrl ? boxedInput : boxed);
         }
         for (auto const& pair : res.ThemeDictionaries()) {
             if (auto dict = pair.Value().try_as<mux::ResourceDictionary>()) {
                 for (const wchar_t* key : kKeys) {
                     if (dict.HasKey(winrt::box_value(key))) {
-                        dict.Insert(winrt::box_value(key), boxed);
+                        const bool isTextCtrl = (wcscmp(key, L"TextControlThemeFontFamily") == 0);
+                        dict.Insert(winrt::box_value(key), isTextCtrl ? boxedInput : boxed);
                     }
                 }
             }
         }
     } catch (...) {}
+}
+
+static bool IsTextInputControl(const mux::DependencyObject& obj) {
+    if (!obj) return false;
+    return obj.try_as<muxc::TextBox>() ||
+           obj.try_as<muxc::RichEditBox>() ||
+           obj.try_as<muxc::PasswordBox>() ||
+           obj.try_as<muxc::AutoSuggestBox>();
+}
+
+static bool IsInsideTextInput(const mux::DependencyObject& obj) {
+    try {
+        mux::DependencyObject cur = obj;
+        for (int depth = 0; depth < 12 && cur; ++depth) {
+            cur = muxm::VisualTreeHelper::GetParent(cur);
+            if (!cur) break;
+            if (IsTextInputControl(cur)) return true;
+        }
+    } catch (...) {}
+    return false;
 }
 
 static void ApplyFontToInlines(const muxc::TextBlock& tb, bool varOn, bool notoOn, bool notoMono);
@@ -6432,19 +6446,25 @@ static void UpdateSegoeUiVariable() {
         t_fontCheckedHandles.clear();
         Log(L"fonts: UI state changed (var=%d noto=%d mono=%d) on thread %lu",
             varOn ? 1 : 0, notoOn ? 1 : 0, notoMono ? 1 : 0, thread);
-    } else if (!anyOn || !g_treeDirty.load()) {
+    } else if (!anyOn) {
         return;
     }
 
     const std::wstring globalChain = anyOn
         ? Fonts::ComposeUiFontChain(L"", varOn, notoOn, notoMono, false)
         : std::wstring(L"Segoe UI");
+    const std::wstring noNotoChain = anyOn
+        ? Fonts::ComposeUiFontChain(L"", varOn, false, notoMono, false)
+        : std::wstring(L"Segoe UI");
     muxm::FontFamily globalFont(globalChain.c_str());
+    muxm::FontFamily textInputFont(noNotoChain.c_str());
 
     // 1. Application-level Theme Resources (including ThemeDictionaries) —
     //    only rewrite when the font state actually changes (O(1) steady-state).
+    //    Keep TextControlThemeFontFamily free of Noto Color Emoji so editable
+    //    text controls never inherit Noto's 1.245em U+0020 space glyph.
     if (stateChanged) {
-        SetThemeFontResourceKeys(globalFont);
+        SetThemeFontResourceKeys(globalFont, textInputFont);
 
         // 2. Window Roots (propagate inheritable FontFamily down the visual tree)
         std::lock_guard<std::recursive_mutex> lock(g_mx);
@@ -6506,14 +6526,15 @@ static void UpdateSegoeUiVariable() {
         if (handles.empty() && !stateChanged) return;
 
         auto applyElement = [&](InstanceHandle handle, auto elem, mux::DependencyProperty prop,
-                                const std::wstring& text) -> bool {
+                                const std::wstring& text, bool allowNoto) -> bool {
             try {
                 auto curFf = elem.FontFamily();
                 const std::wstring curSrc = curFf ? std::wstring(curFf.Source()) : L"";
-                const bool emojiFirst = notoOn && !text.empty() && TextHasEmoji(text) && IsEmojiOnlyOrKeycap(text);
-                // O(1) fast path: already matches the composed global chain (no string split).
-                if (!emojiFirst && curSrc == globalChain) return false;
-                const std::wstring wanted = Fonts::ComposeUiFontChain(curSrc, varOn, notoOn, notoMono, emojiFirst);
+                const bool useNoto = notoOn && allowNoto;
+                const bool emojiFirst = useNoto && !text.empty() && TextHasEmoji(text) && IsEmojiOnlyOrKeycap(text);
+                // O(1) fast path: already matches the composed chain (no string split).
+                if (useNoto && !emojiFirst && curSrc == globalChain) return false;
+                const std::wstring wanted = Fonts::ComposeUiFontChain(curSrc, varOn, useNoto, notoMono, emojiFirst);
                 if (wanted.empty() || curSrc == wanted) return false;
                 if (t_savedFonts.find(handle) == t_savedFonts.end()) {
                     auto localVal = elem.ReadLocalValue(prop);
@@ -6527,7 +6548,7 @@ static void UpdateSegoeUiVariable() {
             }
         };
 
-        size_t countTb = 0, countCp = 0, countRtb = 0, countCtrl = 0, countSkipped = 0;
+        size_t countTb = 0, countCp = 0, countRtb = 0, countCtrl = 0, countNoNoto = 0, countSkipped = 0;
         for (auto handle : handles) {
             t_fontCheckedHandles.insert(handle);
             Inspectable obj{nullptr};
@@ -6535,32 +6556,63 @@ static void UpdateSegoeUiVariable() {
 
             if (auto tb = obj.try_as<muxc::TextBlock>()) {
                 if (IsIconOrSymbol(tb)) { countSkipped++; continue; }
+                const bool allowNoto = !IsInsideTextInput(tb);
                 std::wstring txt;
-                try { txt = std::wstring(tb.Text()); } catch (...) {}
-                if (applyElement(handle, tb, muxc::TextBlock::FontFamilyProperty(), txt)) countTb++;
-                ApplyFontToInlines(tb, varOn, notoOn, notoMono);
+                if (allowNoto) {
+                    try { txt = std::wstring(tb.Text()); } catch (...) {}
+                }
+                if (applyElement(handle, tb, muxc::TextBlock::FontFamilyProperty(), txt, allowNoto)) {
+                    countTb++;
+                    if (!allowNoto) countNoNoto++;
+                }
+                if (allowNoto) ApplyFontToInlines(tb, varOn, notoOn, notoMono);
             } else if (auto cp = obj.try_as<muxc::ContentPresenter>()) {
                 if (IsIconOrSymbol(cp)) { countSkipped++; continue; }
+                // Exclude Noto Color Emoji from template ContentPresenters inside text inputs
+                // (e.g. PlaceholderTextContentPresenter).
+                const bool allowNoto = !IsInsideTextInput(cp);
                 std::wstring txt;
-                try { txt = BoxedText(cp.Content()); } catch (...) {}
-                if (applyElement(handle, cp, muxc::ContentPresenter::FontFamilyProperty(), txt)) countCp++;
+                if (allowNoto) {
+                    try { txt = BoxedText(cp.Content()); } catch (...) {}
+                }
+                if (applyElement(handle, cp, muxc::ContentPresenter::FontFamilyProperty(), txt, allowNoto)) {
+                    countCp++;
+                    if (!allowNoto) countNoNoto++;
+                }
             } else if (auto rtb = obj.try_as<muxc::RichTextBlock>()) {
                 if (IsIconOrSymbol(rtb)) { countSkipped++; continue; }
-                std::wstring txt = RichTextText(rtb);
-                if (applyElement(handle, rtb, muxc::RichTextBlock::FontFamilyProperty(), txt)) countRtb++;
-                ApplyFontToRichBlocks(rtb, varOn, notoOn, notoMono);
+                const bool allowNoto = !IsInsideTextInput(rtb);
+                std::wstring txt = allowNoto ? RichTextText(rtb) : L"";
+                if (applyElement(handle, rtb, muxc::RichTextBlock::FontFamilyProperty(), txt, allowNoto)) {
+                    countRtb++;
+                    if (!allowNoto) countNoNoto++;
+                }
+                if (allowNoto) ApplyFontToRichBlocks(rtb, varOn, notoOn, notoMono);
             } else if (auto ctrl = obj.try_as<muxc::Control>()) {
                 if (IsIconOrSymbol(ctrl)) { countSkipped++; continue; }
+                // ScrollViewer is a pure layout container (and TextBox's ContentElement host);
+                // never stamp FontFamily onto it or TextBoxView inside it inherits Noto.
+                if (ctrl.try_as<muxc::ScrollViewer>()) { countSkipped++; continue; }
+                // Exclude Noto Color Emoji from editable text controls and their template
+                // descendants: NotoColorEmoji.ttf maps U+0020 to a 1.245em glyph (2550/2048),
+                // widening spaces by ~4.5x inside TextBox/RichEditBox/PasswordBox/AutoSuggestBox.
+                // Actual emojis still render with Noto via DirectWrite HookedMapCharacters fallback.
+                const bool isTextInput = IsTextInputControl(ctrl) || IsInsideTextInput(ctrl);
                 std::wstring txt;
-                if (auto cc = obj.try_as<muxc::ContentControl>()) {
-                    try { txt = BoxedText(cc.Content()); } catch (...) {}
+                if (!isTextInput) {
+                    if (auto cc = obj.try_as<muxc::ContentControl>()) {
+                        try { txt = BoxedText(cc.Content()); } catch (...) {}
+                    }
                 }
-                if (applyElement(handle, ctrl, muxc::Control::FontFamilyProperty(), txt)) countCtrl++;
+                if (applyElement(handle, ctrl, muxc::Control::FontFamilyProperty(), txt, !isTextInput)) {
+                    countCtrl++;
+                    if (isTextInput) countNoNoto++;
+                }
             }
         }
         if (countTb > 0 || countCp > 0 || countRtb > 0 || countCtrl > 0) {
-            Log(L"fonts: applied '%s' to %zu tb, %zu cp, %zu rtb, %zu ctrl (skipped %zu icons)",
-                globalChain.c_str(), countTb, countCp, countRtb, countCtrl, countSkipped);
+            Log(L"fonts: applied '%s' to %zu tb, %zu cp, %zu rtb, %zu ctrl (%zu no-noto, skipped %zu icons)",
+                globalChain.c_str(), countTb, countCp, countRtb, countCtrl, countNoNoto, countSkipped);
         }
     } else {
         if (!t_savedFonts.empty()) {
@@ -9613,6 +9665,25 @@ struct ChangelogVersion {
     std::vector<std::wstring> changes;
 };
 
+static std::wstring Utf8ToWideStripBom(const char* data, size_t len) {
+    if (!data || len == 0) return {};
+    size_t off = (len >= 3 && static_cast<unsigned char>(data[0]) == 0xEF &&
+                  static_cast<unsigned char>(data[1]) == 0xBB &&
+                  static_cast<unsigned char>(data[2]) == 0xBF) ? 3 : 0;
+    if (off >= len) return {};
+    int wlen = MultiByteToWideChar(CP_UTF8, 0, data + off, static_cast<int>(len - off), nullptr, 0);
+    if (wlen <= 0) return {};
+    std::wstring out(static_cast<size_t>(wlen), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, data + off, static_cast<int>(len - off), out.data(), wlen);
+    return out;
+}
+
+static std::wstring UpdateStatusPath() {
+    wchar_t local[MAX_PATH]{};
+    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH) || !local[0]) return {};
+    return std::wstring(local) + L"\\DiaTweaks\\update.status.txt";
+}
+
 static std::vector<ChangelogVersion> LoadChangelog() {
     std::vector<ChangelogVersion> result;
 
@@ -9636,17 +9707,18 @@ static std::vector<ChangelogVersion> LoadChangelog() {
         }
     }
 
+    // Prefer the install/repo copy over %LOCALAPPDATA%\DiaTweaks\changelog.json
+    // so git-clone updates show the latest changelog immediately.
     std::vector<std::wstring> candidates;
-    if (g_changelogPath[0]) candidates.push_back(g_changelogPath);
-
     wchar_t modPath[MAX_PATH]{};
     if (GetModuleFileNameW(g_module, modPath, MAX_PATH)) {
         if (wchar_t* s = wcsrchr(modPath, L'\\')) {
             *s = 0;
-            candidates.push_back(std::wstring(modPath) + L"\\changelog.json");
             candidates.push_back(std::wstring(modPath) + L"\\..\\changelog.json");
+            candidates.push_back(std::wstring(modPath) + L"\\changelog.json");
         }
     }
+    if (g_changelogPath[0]) candidates.push_back(g_changelogPath);
 
     std::wstring jsonStr;
     for (const auto& path : candidates) {
@@ -9657,11 +9729,7 @@ static std::vector<ChangelogVersion> LoadChangelog() {
                 std::string buf(size, '\0');
                 DWORD read = 0;
                 if (ReadFile(file, buf.data(), size, &read, nullptr) && read > 0) {
-                    int wlen = MultiByteToWideChar(CP_UTF8, 0, buf.data(), (int)read, nullptr, 0);
-                    if (wlen > 0) {
-                        jsonStr.resize(wlen);
-                        MultiByteToWideChar(CP_UTF8, 0, buf.data(), (int)read, jsonStr.data(), wlen);
-                    }
+                    jsonStr = Utf8ToWideStripBom(buf.data(), read);
                 }
             }
             CloseHandle(file);
@@ -9735,20 +9803,27 @@ struct RemoteVersionInfo {
 static bool HttpGetBody(const wchar_t* host, const wchar_t* path, std::string& body) {
     HINTERNET hSession = WinHttpOpen(L"DiaTweaks-Updater/1.2", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
                                      WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
-    if (!hSession) return false;
+    if (!hSession) {
+        Log(L"updater: WinHttpOpen failed err=%lu", GetLastError());
+        return false;
+    }
     bool ok = false;
+    DWORD status = 0;
+    DWORD lastErr = 0;
     HINTERNET hConnect = WinHttpConnect(hSession, host, INTERNET_DEFAULT_HTTPS_PORT, 0);
     if (hConnect) {
         HINTERNET hReq = WinHttpOpenRequest(hConnect, L"GET", path, nullptr, WINHTTP_NO_REFERER,
                                             WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
         if (hReq) {
-            WinHttpSetTimeouts(hReq, 4000, 4000, 6000, 6000);
+            WinHttpSetTimeouts(hReq, 5000, 5000, 8000, 10000);
+            DWORD redirectPolicy = WINHTTP_OPTION_REDIRECT_POLICY_ALWAYS;
+            WinHttpSetOption(hReq, WINHTTP_OPTION_REDIRECT_POLICY, &redirectPolicy, sizeof(redirectPolicy));
             const wchar_t* headers =
                 L"User-Agent: DiaTweaks-Updater\r\nAccept: application/vnd.github+json\r\n";
             if (WinHttpSendRequest(hReq, headers, static_cast<DWORD>(wcslen(headers)),
                                    WINHTTP_NO_REQUEST_DATA, 0, 0, 0) &&
                 WinHttpReceiveResponse(hReq, nullptr)) {
-                DWORD status = 0, statusSize = sizeof(status);
+                DWORD statusSize = sizeof(status);
                 WinHttpQueryHeaders(hReq, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                                     nullptr, &status, &statusSize, nullptr);
                 if (status == 200) {
@@ -9763,12 +9838,21 @@ static bool HttpGetBody(const wchar_t* host, const wchar_t* path, std::string& b
                     }
                     ok = !body.empty();
                 }
+            } else {
+                lastErr = GetLastError();
             }
             WinHttpCloseHandle(hReq);
+        } else {
+            lastErr = GetLastError();
         }
         WinHttpCloseHandle(hConnect);
+    } else {
+        lastErr = GetLastError();
     }
     WinHttpCloseHandle(hSession);
+    if (!ok) {
+        Log(L"updater: HTTP GET https://%s%s failed (status=%lu err=%lu)", host, path, status, lastErr);
+    }
     return ok;
 }
 
@@ -9782,7 +9866,9 @@ static std::wstring RepoRoot() {
     std::wstring bin = p.substr(0, binSlash);
     size_t repoSlash = bin.find_last_of(L'\\');
     if (repoSlash == std::wstring::npos) return {};
-    return bin.substr(0, repoSlash);
+    std::wstring root = bin.substr(0, repoSlash);
+    while (root.size() > 3 && (root.back() == L'\\' || root.back() == L'/')) root.pop_back();
+    return root;
 }
 
 // Reads the checked-out commit from .git so we can compare it with GitHub. The
@@ -9806,10 +9892,7 @@ static std::wstring LocalHeadSha() {
         return s;
     };
     auto widen = [](const std::string& s) {
-        int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, nullptr, 0);
-        std::wstring out(n > 0 ? n - 1 : 0, L'\0');
-        if (n > 0) MultiByteToWideChar(CP_UTF8, 0, s.c_str(), -1, out.data(), n);
-        return out;
+        return Utf8ToWideStripBom(s.data(), s.size());
     };
 
     std::wstring root = RepoRoot();
@@ -9823,10 +9906,14 @@ static std::wstring LocalHeadSha() {
         if (!sha.empty()) return widen(sha);
         // Loose ref missing (packed): look it up in packed-refs.
         std::string packed = readTrimmed(root + L"\\.git\\packed-refs");
-        size_t pos = 0;
-        while ((pos = packed.find('\n', pos)) != std::string::npos) {
-            std::string line = packed.substr(0, pos);
-            ++pos;
+        size_t start = 0;
+        while (start < packed.size()) {
+            size_t nl = packed.find('\n', start);
+            std::string line = (nl == std::string::npos)
+                ? packed.substr(start)
+                : packed.substr(start, nl - start);
+            start = (nl == std::string::npos) ? packed.size() : nl + 1;
+            if (!line.empty() && line.back() == '\r') line.pop_back();
             if (line.empty() || line[0] == '#' || line[0] == '^') continue;
             size_t sp = line.find(' ');
             if (sp == std::string::npos) continue;
@@ -9837,27 +9924,59 @@ static std::wstring LocalHeadSha() {
     return widen(head);
 }
 
-static constexpr int kCurVerMajor = 1, kCurVerMinor = 2, kCurVerPatch = 2;
+static std::wstring ReadCurrentVersionString() {
+    std::wstring root = RepoRoot();
+    if (!root.empty()) {
+        std::wstring verPath = root + L"\\VERSION";
+        HANDLE f = CreateFileW(verPath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                               OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (f != INVALID_HANDLE_VALUE) {
+            DWORD size = GetFileSize(f, nullptr);
+            std::wstring ver;
+            if (size > 0 && size != INVALID_FILE_SIZE && size <= 128) {
+                std::string buf(size, '\0');
+                DWORD read = 0;
+                if (ReadFile(f, buf.data(), size, &read, nullptr) && read > 0) {
+                    ver = Utf8ToWideStripBom(buf.data(), read);
+                    while (!ver.empty() && (ver.back() == L'\r' || ver.back() == L'\n' || ver.back() == L' ' || ver.back() == L'\t'))
+                        ver.pop_back();
+                    if (!ver.empty() && (ver[0] == L'v' || ver[0] == L'V')) ver.erase(ver.begin());
+                }
+            }
+            CloseHandle(f);
+            if (!ver.empty()) return ver;
+        }
+    }
+    auto versions = LoadChangelog();
+    if (!versions.empty() && !versions[0].version.empty()) {
+        std::wstring v = versions[0].version;
+        if (!v.empty() && (v[0] == L'v' || v[0] == L'V')) v.erase(v.begin());
+        return v;
+    }
+    return L"1.2.2";
+}
 
 static bool IsNewerSemver(const std::wstring& ver) {
+    int curA = 1, curB = 2, curC = 2;
+    const std::wstring curStr = ReadCurrentVersionString();
+    swscanf_s(curStr.c_str(), L"%d.%d.%d", &curA, &curB, &curC);
     int remA = 0, remB = 0, remC = 0;
     const wchar_t* s = (!ver.empty() && (ver[0] == L'v' || ver[0] == L'V')) ? ver.c_str() + 1 : ver.c_str();
     if (swscanf_s(s, L"%d.%d.%d", &remA, &remB, &remC) < 2) return false;
-    return remA > kCurVerMajor ||
-           (remA == kCurVerMajor && remB > kCurVerMinor) ||
-           (remA == kCurVerMajor && remB == kCurVerMinor && remC > kCurVerPatch);
+    return remA > curA ||
+           (remA == curA && remB > curB) ||
+           (remA == curA && remB == curB && remC > curC);
 }
 
 static bool HasGitDir(const std::wstring& root) {
     if (root.empty()) return false;
-    DWORD attr = GetFileAttributesW((root + L"\\.git").c_str());
-    return attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
+    // Accept both directory (.git/) and file (.git worktree/submodule) to match update.ps1.
+    return GetFileAttributesW((root + L"\\.git").c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
 static std::wstring ReadUpdateStatusLine() {
-    wchar_t local[MAX_PATH]{};
-    if (!GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH) || !local[0]) return {};
-    std::wstring path = std::wstring(local) + L"\\DiaTweaks\\update.status.txt";
+    std::wstring path = UpdateStatusPath();
+    if (path.empty()) return {};
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return {};
@@ -9868,14 +9987,8 @@ static std::wstring ReadUpdateStatusLine() {
     bool ok = ReadFile(f, buf.data(), size, &read, nullptr) && read > 0;
     CloseHandle(f);
     if (!ok) return {};
-    // Strip UTF-8 BOM if present
-    size_t off = (read >= 3 && (unsigned char)buf[0] == 0xEF && (unsigned char)buf[1] == 0xBB && (unsigned char)buf[2] == 0xBF) ? 3 : 0;
-    std::string s = buf.substr(off, read - off);
-    while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ')) s.pop_back();
-    int wlen = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0);
-    if (wlen <= 0) return {};
-    std::wstring out(wlen, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), out.data(), wlen);
+    std::wstring out = Utf8ToWideStripBom(buf.data(), read);
+    while (!out.empty() && (out.back() == L'\r' || out.back() == L'\n' || out.back() == L' ')) out.pop_back();
     return out;
 }
 
@@ -9884,10 +9997,8 @@ static RemoteVersionInfo CheckLatestReleaseVersion() {
     std::string body;
     if (!HttpGetBody(L"api.github.com", L"/repos/jinanshm/DiaTune-ups/releases/latest", body))
         return info;
-    int wlen = MultiByteToWideChar(CP_UTF8, 0, body.data(), (int)body.size(), nullptr, 0);
-    if (wlen <= 0) return info;
-    std::wstring jsonStr(wlen, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, body.data(), (int)body.size(), jsonStr.data(), wlen);
+    std::wstring jsonStr = Utf8ToWideStripBom(body.data(), body.size());
+    if (jsonStr.empty()) return info;
     try {
         winrt::Windows::Data::Json::JsonObject root;
         if (winrt::Windows::Data::Json::JsonObject::TryParse(winrt::hstring(jsonStr), root)) {
@@ -9908,10 +10019,8 @@ static RemoteVersionInfo CheckChangelogVersion() {
     if (!HttpGetBody(L"raw.githubusercontent.com",
                      L"/jinanshm/DiaTune-ups/master/changelog.json", body))
         return info;
-    int wlen = MultiByteToWideChar(CP_UTF8, 0, body.data(), (int)body.size(), nullptr, 0);
-    if (wlen <= 0) return info;
-    std::wstring jsonStr(wlen, L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, body.data(), (int)body.size(), jsonStr.data(), wlen);
+    std::wstring jsonStr = Utf8ToWideStripBom(body.data(), body.size());
+    if (jsonStr.empty()) return info;
     try {
         winrt::Windows::Data::Json::JsonObject root;
         if (winrt::Windows::Data::Json::JsonObject::TryParse(winrt::hstring(jsonStr), root) &&
@@ -9942,10 +10051,8 @@ static RemoteVersionInfo CheckForUpdatesOnline() {
     std::string body;
     if (HttpGetBody(L"api.github.com", L"/repos/jinanshm/DiaTune-ups/commits/master", body)) {
         try {
-            int wlen = MultiByteToWideChar(CP_UTF8, 0, body.data(), (int)body.size(), nullptr, 0);
-            if (wlen > 0) {
-                std::wstring jsonStr(wlen, L'\0');
-                MultiByteToWideChar(CP_UTF8, 0, body.data(), (int)body.size(), jsonStr.data(), wlen);
+            std::wstring jsonStr = Utf8ToWideStripBom(body.data(), body.size());
+            if (!jsonStr.empty()) {
                 winrt::Windows::Data::Json::JsonObject root;
                 if (winrt::Windows::Data::Json::JsonObject::TryParse(winrt::hstring(jsonStr), root)) {
                     RemoteVersionInfo info;
@@ -9985,8 +10092,11 @@ static RemoteVersionInfo CheckForUpdatesOnline() {
     return CheckChangelogVersion();
 }
 
+static std::atomic<bool> g_updateInFlight{false};
+
 static mux::FrameworkElement BuildDiaTuneupsSection() {
     std::vector<mux::FrameworkElement> rows;
+    const std::wstring currentVersion = ReadCurrentVersionString();
 
     // 1. Update Dia Tune-ups
     {
@@ -10015,7 +10125,13 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
         title.Text(L"Update Dia Tune-ups");
         text.Children().Append(title);
         muxc::TextBlock d;
-        d.Text(L"Version 1.2.2 • One click checks GitHub and installs the newest build.");
+        const bool alreadyRunning = g_updateInFlight.load();
+        if (alreadyRunning) {
+            std::wstring live = ReadUpdateStatusLine();
+            d.Text(live.empty() ? L"Update already in progress..." : live);
+        } else {
+            d.Text(L"Version " + currentVersion + L" • One click checks GitHub and installs the newest build.");
+        }
         d.FontSize(12);
         d.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
         text.Children().Append(d);
@@ -10023,21 +10139,27 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
         row.Children().Append(text);
 
         muxc::Button btn;
-        btn.Content(winrt::box_value(L"Update Tune-ups"));
+        btn.Content(winrt::box_value(alreadyRunning ? L"Updating..." : L"Update Tune-ups"));
+        btn.IsEnabled(!alreadyRunning);
         btn.VerticalAlignment(mux::VerticalAlignment::Center);
         btn.Click([btnWeak = winrt::make_weak(btn), descWeak = winrt::make_weak(d)](auto&&, auto&&) {
             auto b = btnWeak.get();
             auto desc = descWeak.get();
             if (!b || !desc) return;
+            if (g_updateInFlight.exchange(true)) return;
 
             b.IsEnabled(false);
             b.Content(winrt::box_value(L"Checking..."));
             desc.Text(L"Checking GitHub for a new build...");
             auto queue = b.DispatcherQueue();
 
-            // One click: check, report what was found, then pull + rebuild.
+            // One click: check, report what was found, then run scripts\update.ps1.
             // All child processes are launched hidden, so no CMD window pops up.
             std::thread([btnWeak, descWeak, queue]() {
+                struct InFlightReset {
+                    ~InFlightReset() { g_updateInFlight.store(false); }
+                } resetGuard;
+
                 RemoteVersionInfo info = CheckForUpdatesOnline();
                 if (queue) {
                     queue.TryEnqueue([btnWeak, descWeak, info]() {
@@ -10051,12 +10173,17 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
                             if (!info.title.empty()) msg += L" - " + info.title;
                             dd.Text(msg + L" - installing now...");
                         } else if (info.success) {
-                            dd.Text(L"You're up to date - refreshing the current build anyway...");
+                            dd.Text(L"You're up to date - verifying the current build...");
                         } else {
                             dd.Text(L"Couldn't reach GitHub - trying the updater anyway...");
                         }
                     });
                 }
+
+                // Clear any stale status from a previous run so an early exit or crash
+                // can never report an old success message.
+                std::wstring statusPath = UpdateStatusPath();
+                if (!statusPath.empty()) DeleteFileW(statusPath.c_str());
 
                 // Launch scripts\update.ps1 hidden via CreateProcessW with full
                 // powershell.exe path (more reliable inside MSIX-hosted Dia).
@@ -10068,15 +10195,19 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
                 bool ok = false;
                 DWORD exitCode = 1;
                 std::wstring statusMsg;
-                if (GetFileAttributesW(updateScript.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                if (!root.empty() && GetFileAttributesW(updateScript.c_str()) != INVALID_FILE_ATTRIBUTES) {
                     wchar_t sysDir[MAX_PATH]{};
                     GetSystemDirectoryW(sysDir, MAX_PATH);
                     std::wstring psExe = std::wstring(sysDir) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
                     if (GetFileAttributesW(psExe.c_str()) == INVALID_FILE_ATTRIBUTES) {
                         psExe = L"powershell.exe";
                     }
+                    std::wstring argRoot = root;
+                    while (argRoot.size() > 3 && (argRoot.back() == L'\\' || argRoot.back() == L'/')) {
+                        argRoot.pop_back();
+                    }
                     std::wstring cmdLine = L"\"" + psExe + L"\" -NoLogo -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden "
-                                           L"-File \"" + updateScript + L"\" -InstallRoot \"" + root + L"\"";
+                                           L"-File \"" + updateScript + L"\" -InstallRoot \"" + argRoot + L"\"";
                     std::vector<wchar_t> cmdBuf(cmdLine.begin(), cmdLine.end());
                     cmdBuf.push_back(L'\0');
 
@@ -10088,13 +10219,36 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
                     if (CreateProcessW(psExe.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
                                        CREATE_NO_WINDOW, nullptr, root.c_str(), &si, &pi)) {
                         Log(L"updater: launched pid=%lu script=%s", pi.dwProcessId, updateScript.c_str());
-                        DWORD waitRes = WaitForSingleObject(pi.hProcess, 10 * 60 * 1000);
-                        if (waitRes == WAIT_OBJECT_0 && GetExitCodeProcess(pi.hProcess, &exitCode)) {
-                            ok = (exitCode == 0);
-                            Log(L"updater: finished exit=%lu", exitCode);
-                        } else if (waitRes == WAIT_TIMEOUT) {
-                            statusMsg = L"Update timed out. Check %LOCALAPPDATA%\\DiaTweaks\\update.log.";
-                            Log(L"updater: timed out");
+                        const ULONGLONG deadline = GetTickCount64() + 10ULL * 60ULL * 1000ULL;
+                        std::wstring lastLiveStatus;
+                        for (;;) {
+                            DWORD waitRes = WaitForSingleObject(pi.hProcess, 500);
+                            if (waitRes == WAIT_OBJECT_0) {
+                                if (GetExitCodeProcess(pi.hProcess, &exitCode)) {
+                                    ok = (exitCode == 0);
+                                    Log(L"updater: finished exit=%lu", exitCode);
+                                }
+                                break;
+                            }
+                            if (waitRes == WAIT_FAILED) {
+                                Log(L"updater: WaitForSingleObject failed err=%lu", GetLastError());
+                                statusMsg = L"Lost track of updater process. Check %LOCALAPPDATA%\\DiaTweaks\\update.log.";
+                                break;
+                            }
+                            if (GetTickCount64() >= deadline) {
+                                statusMsg = L"Update timed out (still running). Check %LOCALAPPDATA%\\DiaTweaks\\update.log.";
+                                Log(L"updater: timed out");
+                                break;
+                            }
+                            std::wstring live = ReadUpdateStatusLine();
+                            if (!live.empty() && live != lastLiveStatus) {
+                                lastLiveStatus = live;
+                                if (queue) {
+                                    queue.TryEnqueue([descWeak, live]() {
+                                        if (auto dd = descWeak.get()) dd.Text(live);
+                                    });
+                                }
+                            }
                         }
                         CloseHandle(pi.hThread);
                         CloseHandle(pi.hProcess);
@@ -10119,11 +10273,13 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
                 Log(L"updater: result ok=%d msg=%s", ok ? 1 : 0, statusMsg.c_str());
 
                 if (queue) {
-                    queue.TryEnqueue([btnWeak, descWeak, ok, statusMsg]() {
+                    const bool upToDate = ok && (statusMsg.find(L"Already up to date") != std::wstring::npos ||
+                                                 statusMsg.find(L"already up to date") != std::wstring::npos);
+                    queue.TryEnqueue([btnWeak, descWeak, ok, upToDate, statusMsg]() {
                         auto bb = btnWeak.get();
                         auto dd = descWeak.get();
                         if (bb) {
-                            bb.Content(winrt::box_value(ok ? L"Updated \u2713" : L"Try again"));
+                            bb.Content(winrt::box_value(upToDate ? L"Up to date" : (ok ? L"Updated \u2713" : L"Try again")));
                             bb.IsEnabled(true);
                         }
                         if (dd) dd.Text(statusMsg);
@@ -10165,7 +10321,7 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
         title.Text(L"Changelog");
         text.Children().Append(title);
         muxc::TextBlock d;
-        d.Text(L"View what's new in version 1.2.2 and recent changes.");
+        d.Text(L"View what's new in version " + currentVersion + L" and recent changes.");
         d.FontSize(12);
         d.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
         text.Children().Append(d);

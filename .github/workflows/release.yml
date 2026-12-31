@@ -9,7 +9,11 @@ on:
       tag_name:
         description: 'Tag name for release (e.g. v1.2.2)'
         required: true
-        default: 'v1.2.2'
+      prerelease:
+        description: 'Mark release as prerelease'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: write
@@ -31,12 +35,12 @@ jobs:
       - name: Build Dia Tune-ups Binaries
         shell: powershell
         run: |
-          powershell -ExecutionPolicy Bypass -File scripts\build.ps1
+          powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1 -NoKillDia
 
       - name: Run Smoke Tests
         shell: powershell
         run: |
-          powershell -ExecutionPolicy Bypass -File tests\smoke.ps1
+          powershell -NoLogo -NoProfile -ExecutionPolicy Bypass -File tests\smoke.ps1
 
       - name: Determine Version
         id: get_version
@@ -46,38 +50,118 @@ jobs:
           if (-not $ver -or $ver -eq "master") {
             $ver = "${{ github.event.inputs.tag_name }}"
           }
-          if (-not $ver) { $ver = "v1.2.2" }
-          Write-Host "Releasing version: $ver"
+          if (-not $ver) {
+            throw "Could not determine release tag version."
+          }
+          $cleanVer = $ver -replace '^[vV]', ''
+          Write-Host "Releasing version: $ver (clean: $cleanVer)"
           "version=$ver" >> $env:GITHUB_OUTPUT
+          "clean_version=$cleanVer" >> $env:GITHUB_OUTPUT
 
-      - name: Package Release ZIP
+      - name: Package Release ZIP and Checksums
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Stop'
           $ver = "${{ steps.get_version.outputs.version }}"
+          $cleanVer = "${{ steps.get_version.outputs.clean_version }}"
           $zipName = "DiaTuneups-Windows-$ver.zip"
           $distDir = "dist\DiaTuneups"
-          New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+          if (Test-Path "dist") { Remove-Item "dist" -Recurse -Force }
+          New-Item -ItemType Directory -Force -Path "$distDir\bin", "$distDir\src\xaml" | Out-Null
 
-          # Copy binaries
-          Copy-Item -Path "bin" -Destination "$distDir\bin" -Recurse -Force
-          # Copy CLI and scripts
+          # Copy ONLY clean runtime binaries (no bin\obj, *.exp, *.lib, *.old.*)
+          foreach ($binFile in @(
+            'bin\diatweaks-xaml.dll',
+            'bin\diatweaks-watch.exe',
+            'bin\diatweaks-loader.exe',
+            'bin\diatweaks-agent.ps1',
+            'bin\changelog.json'
+          )) {
+            if (-not (Test-Path -LiteralPath $binFile -PathType Leaf)) {
+              throw "Missing build artifact: $binFile"
+            }
+            Copy-Item -LiteralPath $binFile -Destination "$distDir\bin\" -Force
+          }
+
+          # Copy CLI, scripts, and assets
           Copy-Item -Path "cli" -Destination "$distDir\cli" -Recurse -Force
           Copy-Item -Path "scripts" -Destination "$distDir\scripts" -Recurse -Force
-          Copy-Item -Path "assets" -Destination "$distDir\assets" -Recurse -Force
+          if (Test-Path -LiteralPath "assets") {
+            Copy-Item -Path "assets" -Destination "$distDir\assets" -Recurse -Force
+          }
 
           # Copy root files and local tweak SDK header
-          New-Item -ItemType Directory -Force -Path "$distDir\src\xaml" | Out-Null
-          Copy-Item -Path "src\xaml\local_sdk.h" -Destination "$distDir\src\xaml\" -Force
-          Copy-Item -Path "diatweaks.cmd" -Destination "$distDir\" -Force
-          Copy-Item -Path "diatweaks.vbs" -Destination "$distDir\" -Force
-          Copy-Item -Path "patches.json" -Destination "$distDir\" -Force
-          Copy-Item -Path "paintings.json" -Destination "$distDir\" -Force
-          Copy-Item -Path "changelog.json" -Destination "$distDir\" -Force
-          Copy-Item -Path "README.md" -Destination "$distDir\" -Force
-          Copy-Item -Path "CHANGELOG.md" -Destination "$distDir\" -Force
+          Copy-Item -LiteralPath "src\xaml\local_sdk.h" -Destination "$distDir\src\xaml\" -Force
+          foreach ($rootFile in @(
+            'diatweaks.cmd',
+            'diatweaks.vbs',
+            'patches.json',
+            'paintings.json',
+            'changelog.json',
+            'README.md',
+            'CHANGELOG.md'
+          )) {
+            Copy-Item -LiteralPath $rootFile -Destination "$distDir\" -Force
+          }
 
-          Compress-Archive -Path "$distDir\*" -DestinationPath $zipName -Force
+          # Stamp exact release version (stripped of leading v) so updater & UI know installed tag
+          $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path $distDir) 'VERSION'), "$cleanVer`n", $utf8NoBom)
+          [System.IO.File]::WriteAllText((Join-Path (Resolve-Path '.') 'VERSION'), "$cleanVer`n", $utf8NoBom)
+
+          # Create ZIP with forward-slash entry names (cross-platform clean)
+          Add-Type -AssemblyName System.IO.Compression
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zipFull = Join-Path (Resolve-Path '.') $zipName
+          if (Test-Path -LiteralPath $zipFull) { Remove-Item -LiteralPath $zipFull -Force }
+          $distFull = (Resolve-Path $distDir).ProviderPath.TrimEnd('\', '/')
+          $zip = [System.IO.Compression.ZipFile]::Open($zipFull, [System.IO.Compression.ZipArchiveMode]::Create)
+          try {
+            Get-ChildItem -LiteralPath $distFull -Recurse -File | Sort-Object FullName | ForEach-Object {
+              $rel = $_.FullName.Substring($distFull.Length).TrimStart('\', '/') -replace '\\', '/'
+              [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+                $zip, $_.FullName, $rel, [System.IO.Compression.CompressionLevel]::Optimal
+              )
+            }
+          } finally {
+            $zip.Dispose()
+          }
+
+          # Verify expected entries inside ZIP
+          $check = [System.IO.Compression.ZipFile]::OpenRead($zipFull)
+          try {
+            $names = @($check.Entries | ForEach-Object { $_.FullName })
+            foreach ($req in @(
+              'diatweaks.cmd', 'VERSION', 'patches.json', 'changelog.json',
+              'cli/diatweaks.ps1', 'scripts/update.ps1',
+              'bin/diatweaks-xaml.dll', 'bin/diatweaks-watch.exe', 'bin/diatweaks-loader.exe'
+            )) {
+              if ($names -notcontains $req) { throw "Release ZIP missing required entry: $req" }
+            }
+            if ($names | Where-Object { $_ -like 'bin/obj/*' -or $_ -like '*.exp' -or $_ -like '*.lib' -or $_ -like '*.old.*' }) {
+              throw "Release ZIP contains unexpected build junk."
+            }
+          } finally {
+            $check.Dispose()
+          }
+
+          # Generate SHA256SUMS.txt for updater integrity verification
+          $sumLines = @()
+          foreach ($sumFile in @(
+            $zipName,
+            'bin\diatweaks-xaml.dll',
+            'bin\diatweaks-watch.exe',
+            'bin\diatweaks-loader.exe',
+            'changelog.json',
+            'VERSION'
+          )) {
+            $hash = (Get-FileHash -LiteralPath $sumFile -Algorithm SHA256).Hash.ToLowerInvariant()
+            $leaf = Split-Path -Leaf $sumFile
+            $sumLines += "$hash  $leaf"
+          }
+          [System.IO.File]::WriteAllLines((Join-Path (Resolve-Path '.') 'SHA256SUMS.txt'), $sumLines, $utf8NoBom)
           Write-Host "Created archive: $zipName"
+          Write-Host ($sumLines -join "`n")
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
@@ -86,12 +170,14 @@ jobs:
           name: "Dia Tune-ups ${{ steps.get_version.outputs.version }}"
           body_path: CHANGELOG.md
           draft: false
-          prerelease: false
+          prerelease: ${{ inputs.prerelease || false }}
           files: |
             DiaTuneups-Windows-*.zip
+            SHA256SUMS.txt
             bin/diatweaks-xaml.dll
             bin/diatweaks-watch.exe
             bin/diatweaks-loader.exe
             changelog.json
+            VERSION
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

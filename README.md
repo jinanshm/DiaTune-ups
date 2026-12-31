@@ -33,8 +33,8 @@ Dia on Windows is built with WinUI 3 XAML. DiaTweaks applies tweaks at runtime t
 Requires Windows 11, [Dia](https://www.diabrowser.com), PowerShell, and (for building) the Visual Studio C++ Build Tools with the Desktop development with C++ workload.
 
 ```powershell
-git clone https://github.com/jinanshm/DiaTweaks-Win.git
-cd DiaTweaks-Win
+git clone https://github.com/jinanshm/DiaTune-ups.git
+cd DiaTune-ups
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 diatweaks.cmd launch
 ```

@@ -1,7 +1,11 @@
-# build.ps1 - builds the keep-awake helper.
+# build.ps1 - builds the Dia Tune-ups watcher, XAML helper DLL, and loader.
 #
-# Uses the Visual Studio C++ toolchain when it is installed, and falls back to
-# MinGW's g++ otherwise. The result is bin\diatweaks-watch.exe.
+# Uses the Visual Studio C++ toolchain when installed, and falls back to MinGW's
+# g++ for diatweaks-watch.exe otherwise. Outputs go to bin\.
+#
+# Builds to temporary *.new.* filenames first, then swaps atomically into place.
+# Locked running binaries are moved aside to *.old.<timestamp> so live updates
+# succeed without killing Dia.
 
 [CmdletBinding()]
 param(
@@ -16,6 +20,7 @@ $source = Join-Path $root 'src\agent\diatweaks-agent.cpp'
 $outDir = Join-Path $root 'bin'
 $objDir = Join-Path $outDir 'obj'
 $exe = Join-Path $outDir 'diatweaks-watch.exe'
+$stamp = Get-Date -Format 'yyyyMMddHHmmss'
 
 if (-not (Test-Path -LiteralPath $source)) {
     throw "Missing source: $source"
@@ -23,11 +28,45 @@ if (-not (Test-Path -LiteralPath $source)) {
 
 New-Item -ItemType Directory -Force -Path $outDir, $objDir | Out-Null
 
-# A running helper locks the old exe on Windows.
+# Clean up unlocked leftovers from prior swaps
+foreach ($pattern in @('*.old.*', '*.bak.*', '*.new.*', '*.failed.*')) {
+    Get-ChildItem -LiteralPath $outDir -Filter $pattern -File -ErrorAction SilentlyContinue | ForEach-Object {
+        Remove-Item -LiteralPath $_.FullName -Force -ErrorAction SilentlyContinue
+    }
+}
+
+# A running helper locks the old exe on Windows unless we swap it aside.
 if (-not $NoKillDia) {
     Get-Process -Name 'diatweaks-watch', 'diatweaks-agent', 'Dia' -ErrorAction SilentlyContinue |
         Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Milliseconds 300
+}
+
+function Install-BuiltBinary {
+    param(
+        [Parameter(Mandatory)][string]$StagingPath,
+        [Parameter(Mandatory)][string]$FinalPath,
+        [Parameter(Mandatory)][string]$Stamp
+    )
+    if (-not (Test-Path -LiteralPath $StagingPath -PathType Leaf)) {
+        throw "The build finished but $StagingPath is missing."
+    }
+
+    $name = Split-Path -Leaf $FinalPath
+    if (-not (Test-Path -LiteralPath $FinalPath -PathType Leaf)) {
+        Move-Item -LiteralPath $StagingPath -Destination $FinalPath -Force -ErrorAction Stop
+        return
+    }
+
+    try {
+        Copy-Item -LiteralPath $StagingPath -Destination $FinalPath -Force -ErrorAction Stop
+        Remove-Item -LiteralPath $StagingPath -Force -ErrorAction SilentlyContinue
+    } catch {
+        $bak = "$FinalPath.old.$Stamp"
+        Move-Item -LiteralPath $FinalPath -Destination $bak -Force -ErrorAction Stop
+        Move-Item -LiteralPath $StagingPath -Destination $FinalPath -Force -ErrorAction Stop
+        Write-Host "Swapped locked $name (old copy moved to $(Split-Path -Leaf $bak))." -ForegroundColor Yellow
+    }
 }
 
 function Find-VcVars {
@@ -71,23 +110,28 @@ function Find-VcVars {
 $vcvars = Find-VcVars
 
 if (-not $SkipAgent) {
+    $exeStaging = Join-Path $outDir "diatweaks-watch.new.$stamp.exe"
     if ($vcvars) {
         Write-Host "Using $vcvars"
 
-        $batch = Join-Path $env:TEMP 'diatweaks-build.bat'
+        $batch = Join-Path $env:TEMP "diatweaks-build-$PID.bat"
         $lines = @(
             '@echo off',
             'setlocal',
             "call `"$vcvars`" >nul",
             'if errorlevel 1 exit /b 1',
             "cd /d `"$objDir`"",
-            "cl /nologo /std:c++17 /O2 /MT /EHsc /DUNICODE /D_UNICODE /DDIA_TWEAKS_WINDOWLESS /Fo`"$objDir/`" /Fe:`"$exe`" `"$source`" /link /SUBSYSTEM:WINDOWS user32.lib shell32.lib ole32.lib"
+            "cl /nologo /std:c++17 /O2 /MT /EHsc /DUNICODE /D_UNICODE /DDIA_TWEAKS_WINDOWLESS /Fo`"$objDir/`" /Fe:`"$exeStaging`" `"$source`" /link /SUBSYSTEM:WINDOWS user32.lib shell32.lib ole32.lib"
         )
         [System.IO.File]::WriteAllLines($batch, $lines, [System.Text.UTF8Encoding]::new($false))
 
-        & cmd.exe /c $batch
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warning "diatweaks-watch.exe build failed ($LASTEXITCODE); agent may be running."
+        try {
+            & cmd.exe /c $batch
+            if ($LASTEXITCODE -ne 0) {
+                throw "diatweaks-watch.exe build failed (exit code $LASTEXITCODE)."
+            }
+        } finally {
+            Remove-Item -LiteralPath $batch -Force -ErrorAction SilentlyContinue
         }
     } else {
         $gpp = Get-Command 'g++' -ErrorAction SilentlyContinue
@@ -101,20 +145,20 @@ Then run scripts\build.ps1 again.
         }
 
         Write-Host "Using $($gpp.Source)"
-        & $gpp.Source -std=c++17 -O2 -static -municode -o $exe $source
+        & $gpp.Source -std=c++17 -O2 -static -municode -o $exeStaging $source
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning "g++ failed with exit code $LASTEXITCODE."
+            throw "g++ failed with exit code $LASTEXITCODE."
         }
     }
 
-    if (Test-Path -LiteralPath $exe) {
-        # Intermediate files are not useful at runtime.
-        Get-ChildItem -LiteralPath $objDir -Filter '*.obj' -ErrorAction SilentlyContinue |
-            Remove-Item -Force -ErrorAction SilentlyContinue
+    Install-BuiltBinary -StagingPath $exeStaging -FinalPath $exe -Stamp $stamp
 
-        $size = [Math]::Round((Get-Item -LiteralPath $exe).Length / 1KB, 1)
-        Write-Host "Built $exe ($size KB)" -ForegroundColor Green
-    }
+    # Intermediate files are not useful at runtime.
+    Get-ChildItem -LiteralPath $objDir -Filter '*.obj' -ErrorAction SilentlyContinue |
+        Remove-Item -Force -ErrorAction SilentlyContinue
+
+    $size = [Math]::Round((Get-Item -LiteralPath $exe).Length / 1KB, 1)
+    Write-Host "Built $exe ($size KB)" -ForegroundColor Green
 }
 
 # --- The XAML tweak DLL and injector ---------------------------------------
@@ -181,28 +225,19 @@ or put them in src\xaml\projection.
         Copy-Item -LiteralPath $agentScript -Destination $binAgentScript -Force
     }
 
-    $targetDll = $dll
-    $isLocked = $false
-    if (Test-Path -LiteralPath $dll) {
-        try {
-            $stream = [System.IO.File]::Open($dll, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
-            $stream.Close()
-        } catch {
-            $isLocked = $true
-            $targetDll = Join-Path $outDir 'diatweaks-xaml-test.dll'
-        }
-    }
+    $dllStaging = Join-Path $outDir "diatweaks-xaml.new.$stamp.dll"
+    $injectorStaging = Join-Path $outDir "diatweaks-loader.new.$stamp.exe"
 
-    $batch = Join-Path $env:TEMP 'diatweaks-xaml-build.bat'
+    $batch = Join-Path $env:TEMP "diatweaks-xaml-build-$PID.bat"
     $lines = @(
         '@echo off',
         'setlocal',
         "call `"$vcvars`" >nul",
         'if errorlevel 1 exit /b 1',
         "cd /d `"$objDir`"",
-        "cl /nologo /LD /std:c++20 /EHsc /MT /O2 /W3 /bigobj /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /I`"$projection`" /I`"$cppwinrt`" `"$xamlSource`" `"$advancedColorsSource`" `"$peekSource`" `"$devModeSource`" `"$boostsSource`" `"$cdpSource`" `"$fontsSource`" `"$historySource`" `"$localTweaksSource`" /Fe:`"$targetDll`" /link /DEF:`"$xamlDef`" /SUBSYSTEM:WINDOWS ole32.lib oleaut32.lib runtimeobject.lib windowsapp.lib user32.lib dwmapi.lib shell32.lib gdi32.lib gdiplus.lib d3d11.lib dcomp.lib d2d1.lib dwrite.lib comctl32.lib msimg32.lib dxgi.lib windowscodecs.lib winhttp.lib ws2_32.lib",
+        "cl /nologo /LD /std:c++20 /EHsc /MT /O2 /W3 /bigobj /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEAN /I`"$projection`" /I`"$cppwinrt`" `"$xamlSource`" `"$advancedColorsSource`" `"$peekSource`" `"$devModeSource`" `"$boostsSource`" `"$cdpSource`" `"$fontsSource`" `"$historySource`" `"$localTweaksSource`" /Fe:`"$dllStaging`" /link /DEF:`"$xamlDef`" /SUBSYSTEM:WINDOWS ole32.lib oleaut32.lib runtimeobject.lib windowsapp.lib user32.lib dwmapi.lib shell32.lib gdi32.lib gdiplus.lib d3d11.lib dcomp.lib d2d1.lib dwrite.lib comctl32.lib msimg32.lib dxgi.lib windowscodecs.lib winhttp.lib ws2_32.lib",
         'if errorlevel 1 exit /b 3',
-        "cl /nologo /std:c++17 /EHsc /MT /O2 /W3 /DUNICODE /D_UNICODE `"$injectSource`" /Fe:`"$injector`"",
+        "cl /nologo /std:c++17 /EHsc /MT /O2 /W3 /DUNICODE /D_UNICODE `"$injectSource`" /Fe:`"$injectorStaging`"",
         'exit /b %ERRORLEVEL%'
     )
     [System.IO.File]::WriteAllLines($batch, $lines, [System.Text.UTF8Encoding]::new($false))
@@ -211,39 +246,27 @@ or put them in src\xaml\projection.
         Get-Process -Name 'Dia' -ErrorAction SilentlyContinue |
             Stop-Process -Force -ErrorAction SilentlyContinue
     }
-    & cmd.exe /c $batch
-    if ($LASTEXITCODE -ne 0) {
-        throw @"
-The XAML build failed (exit code $LASTEXITCODE). If Dia is running, close it so
-Windows releases bin\diatweaks-xaml.dll, then run scripts\build.ps1 again.
-"@
-    }
-
-    if ($isLocked) {
-        try {
-            Copy-Item -LiteralPath $targetDll -Destination $dll -Force -ErrorAction Stop
-            Remove-Item -LiteralPath $targetDll -Force -ErrorAction SilentlyContinue
-            $isLocked = $false
-        } catch {
-            try {
-                $bak = "$dll.old.$(Get-Date -Format 'yyyyMMddHHmmss')"
-                Move-Item -LiteralPath $dll -Destination $bak -Force -ErrorAction Stop
-                Move-Item -LiteralPath $targetDll -Destination $dll -Force -ErrorAction Stop
-                $isLocked = $false
-                Write-Host "Swapped locked diatweaks-xaml.dll (old copy moved to $(Split-Path -Leaf $bak))." -ForegroundColor Yellow
-            } catch {
-                Write-Warning "Dia is currently running and locking bin\diatweaks-xaml.dll. Built bin\diatweaks-xaml-test.dll. Close Dia and run scripts\update-dll.ps1 to update diatweaks-xaml.dll."
-            }
+    try {
+        & cmd.exe /c $batch
+        if ($LASTEXITCODE -ne 0) {
+            throw "The XAML build failed (exit code $LASTEXITCODE)."
         }
+    } finally {
+        Remove-Item -LiteralPath $batch -Force -ErrorAction SilentlyContinue
     }
 
-    $finalDll = if ($isLocked) { $targetDll } else { $dll }
-    foreach ($artifact in @($finalDll, $injector)) {
-        if (-not (Test-Path -LiteralPath $artifact)) {
-            throw "The build finished but $artifact is missing."
-        }
-    }
+    Install-BuiltBinary -StagingPath $dllStaging -FinalPath $dll -Stamp $stamp
+    Install-BuiltBinary -StagingPath $injectorStaging -FinalPath $injector -Stamp $stamp
 
+    # Remove stale link artifacts and any leftover diatweaks-xaml-test.* files
+    Get-ChildItem -LiteralPath $outDir -File -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.Name -like 'diatweaks-xaml.new.*' -or
+            $_.Name -like 'diatweaks-loader.new.*' -or
+            $_.Name -like 'diatweaks-watch.new.*' -or
+            $_.Name -like 'diatweaks-xaml-test.*'
+        } |
+        Remove-Item -Force -ErrorAction SilentlyContinue
     Get-ChildItem -LiteralPath $objDir -File -ErrorAction SilentlyContinue |
         Where-Object { $_.Extension -in @('.obj', '.exp', '.lib') } |
         Remove-Item -Force -ErrorAction SilentlyContinue
@@ -257,8 +280,12 @@ Windows releases bin\diatweaks-xaml.dll, then run scripts\build.ps1 again.
         }
         Copy-Item -LiteralPath $changelogSource -Destination (Join-Path $stateDir 'changelog.json') -Force
     }
+    $versionSource = Join-Path $root 'VERSION'
+    if (Test-Path -LiteralPath $versionSource) {
+        Copy-Item -LiteralPath $versionSource -Destination (Join-Path $outDir 'VERSION') -Force
+    }
 
-    foreach ($artifact in @($finalDll, $injector)) {
+    foreach ($artifact in @($dll, $injector)) {
         $size = [Math]::Round((Get-Item -LiteralPath $artifact).Length / 1KB, 1)
         Write-Host "Built $artifact ($size KB)" -ForegroundColor Green
     }

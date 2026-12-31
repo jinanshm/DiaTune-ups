@@ -1281,11 +1281,11 @@ void WorkerLoop() {
                 prefTitle = g_preferredTitle;
             }
             std::wstring url, targetId, socket, domain;
-            if (Cdp::FocusedPageUrl(kDevToolsPort, prefTitle, url, targetId) && !url.empty()) {
-                domain = DomainOfUrl(url);
-            }
             std::vector<Cdp::Target> targets;
             if (Cdp::ListTargets(kDevToolsPort, targets)) {
+                if (Cdp::FocusedPageUrl(kDevToolsPort, prefTitle, url, targetId) && !url.empty()) {
+                    domain = DomainOfUrl(url);
+                }
                 if (targetId.empty() || domain.empty()) {
                     for (const auto& t : targets) {
                         if (t.type != L"page") continue;
@@ -2764,6 +2764,8 @@ void TogglePalette(const muxc::Button& anchor) {
     g_wakeCv.notify_all();
 }
 
+static thread_local bool t_boostBtnPresent = false;
+
 void EnsureAddressBarButton() {
     bool isNewTab = IsDiaNewTab();
     std::wstring d = ActiveDomainCopy();
@@ -2809,6 +2811,7 @@ void EnsureAddressBarButton() {
             }
 
             if (existingBtn) {
+                t_boostBtnPresent = true;
                 existingBtn.Visibility(isNewTab ? mux::Visibility::Collapsed : mux::Visibility::Visible);
                 if (auto grid = existingBtn.Content().try_as<muxc::Grid>()) {
                     if (grid.Children().Size() >= 2) {
@@ -2851,11 +2854,14 @@ void EnsureAddressBarButton() {
             });
 
             stack.Children().InsertAt(0, btn);
+            t_boostBtnPresent = true;
         } catch (...) {}
     }
 }
 
 void RemoveAddressBarButton() {
+    if (!t_pal.popup && !t_boostBtnPresent) return;
+    t_boostBtnPresent = false;
     if (t_pal.popup) {
         try { t_pal.popup.IsOpen(false); } catch (...) {}
         t_pal.popup = nullptr;

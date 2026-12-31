@@ -3455,10 +3455,12 @@ void Peek_BeforeMove() { BeforeMove(); }
 void Peek_Tick() {
     bool on = Engine_TweakOn(L"peek");
     g_on = on;
-    std::wstring av = Engine_TweakValue(L"peekAnimation");
-    g_animStyle = av == L"easeInOut" ? kAnimEase : av == L"zoom" ? kAnimZoom : kAnimGenie;
-    std::wstring v = Engine_TweakValue(L"peekTrigger");
-    g_trigger = v == L"alt" ? kAlt : v == L"ctrlShift" ? kCtrlShift : v == L"shift" ? kShift : kHold;
+    if (on) {
+        std::wstring av = Engine_TweakValue(L"peekAnimation");
+        g_animStyle = av == L"easeInOut" ? kAnimEase : av == L"zoom" ? kAnimZoom : kAnimGenie;
+        std::wstring v = Engine_TweakValue(L"peekTrigger");
+        g_trigger = v == L"alt" ? kAlt : v == L"ctrlShift" ? kCtrlShift : v == L"shift" ? kShift : kHold;
+    }
     // A key released while the hook missed it (lock screen, another desktop) must not stay "down".
     if (!g_peek) {
         if (!(GetAsyncKeyState(VK_SHIFT) & 0x8000)) g_shift = false;
