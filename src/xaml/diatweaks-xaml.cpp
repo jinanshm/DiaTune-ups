@@ -10092,7 +10092,43 @@ static RemoteVersionInfo CheckForUpdatesOnline() {
     return CheckChangelogVersion();
 }
 
+struct UpdateUiState {
+    std::mutex mx;
+    bool completed = false;
+    bool ok = false;
+    bool upToDate = false;
+    std::wstring btnLabel;
+    std::wstring headline;
+};
+
+struct UpdateViewRefs {
+    muxc::Button btn{nullptr};
+    muxc::TextBlock desc{nullptr};
+    muxc::FontIcon icon{nullptr};
+    muxc::ProgressRing spinner{nullptr};
+    void Clear() {
+        btn = nullptr;
+        desc = nullptr;
+        icon = nullptr;
+        spinner = nullptr;
+    }
+};
+
 static std::atomic<bool> g_updateInFlight{false};
+static UpdateUiState g_updateUi;
+static thread_local std::shared_ptr<UpdateViewRefs> t_activeUpdateView;
+
+static std::wstring UpdateButtonLabelForStatus(const std::wstring& status) {
+    if (status.find(L"Checking") != std::wstring::npos || status.find(L"check") != std::wstring::npos) return L"Checking...";
+    if (status.find(L"Download") != std::wstring::npos || status.find(L"Fetch") != std::wstring::npos) return L"Downloading...";
+    if (status.find(L"Verify") != std::wstring::npos || status.find(L"checksum") != std::wstring::npos) return L"Verifying...";
+    if (status.find(L"Extract") != std::wstring::npos) return L"Extracting...";
+    if (status.find(L"Build") != std::wstring::npos || status.find(L"Compil") != std::wstring::npos) return L"Building...";
+    if (status.find(L"Restart") != std::wstring::npos || status.find(L"Stop") != std::wstring::npos) return L"Restarting...";
+    if (status.find(L"Install") != std::wstring::npos || status.find(L"Swap") != std::wstring::npos ||
+        status.find(L"Applying") != std::wstring::npos) return L"Installing...";
+    return L"Updating...";
+}
 
 static mux::FrameworkElement BuildDiaTuneupsSection() {
     std::vector<mux::FrameworkElement> rows;
@@ -10112,72 +10148,172 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
         row.ColumnDefinitions().Append(c1);
         row.ColumnDefinitions().Append(c2);
 
+        const bool alreadyRunning = g_updateInFlight.load();
+        bool prevCompleted = false, prevOk = false, prevUpToDate = false;
+        std::wstring prevBtnLabel, prevHeadline;
+        {
+            std::lock_guard<std::mutex> lk(g_updateUi.mx);
+            prevCompleted = g_updateUi.completed;
+            prevOk = g_updateUi.ok;
+            prevUpToDate = g_updateUi.upToDate;
+            prevBtnLabel = g_updateUi.btnLabel;
+            prevHeadline = g_updateUi.headline;
+        }
+
+        Log(L"updater: section built ver=%s inFlight=%d completed=%d",
+            currentVersion.c_str(), alreadyRunning ? 1 : 0, prevCompleted ? 1 : 0);
+
+        // Leading icon / spinner slot
+        muxc::Grid iconHost;
+        iconHost.Width(18);
+        iconHost.Height(18);
+        iconHost.VerticalAlignment(mux::VerticalAlignment::Center);
         muxc::FontIcon icon;
-        icon.Glyph(L"\uE895"); // Sync / Download / Update icon
+        icon.Glyph(prevCompleted ? (prevOk ? L"\uE73E" : L"\uE783") : L"\uE895");
         icon.FontSize(16);
+        icon.HorizontalAlignment(mux::HorizontalAlignment::Center);
         icon.VerticalAlignment(mux::VerticalAlignment::Center);
-        muxc::Grid::SetColumn(icon, 0);
-        row.Children().Append(icon);
+        icon.Visibility(alreadyRunning ? mux::Visibility::Collapsed : mux::Visibility::Visible);
+        muxc::ProgressRing spinner{nullptr};
+        try {
+            spinner = muxc::ProgressRing();
+            spinner.Width(16);
+            spinner.Height(16);
+            spinner.IsActive(alreadyRunning);
+            spinner.Visibility(alreadyRunning ? mux::Visibility::Visible : mux::Visibility::Collapsed);
+            iconHost.Children().Append(spinner);
+        } catch (winrt::hresult_error const& e) {
+            Log(L"updater: ProgressRing create failed 0x%08X", static_cast<unsigned>(e.code()));
+            spinner = nullptr;
+        }
+        iconHost.Children().Append(icon);
+        muxc::Grid::SetColumn(iconHost, 0);
+        row.Children().Append(iconHost);
 
         muxc::StackPanel text;
         text.VerticalAlignment(mux::VerticalAlignment::Center);
+        text.Spacing(1);
         muxc::TextBlock title;
         title.Text(L"Update Dia Tune-ups");
         text.Children().Append(title);
         muxc::TextBlock d;
-        const bool alreadyRunning = g_updateInFlight.load();
         if (alreadyRunning) {
             std::wstring live = ReadUpdateStatusLine();
-            d.Text(live.empty() ? L"Update already in progress..." : live);
+            d.Text(!live.empty() ? live : (!prevHeadline.empty() ? prevHeadline : L"Update already in progress..."));
+        } else if (prevCompleted && !prevHeadline.empty()) {
+            d.Text(prevHeadline);
         } else {
-            d.Text(L"Version " + currentVersion + L" • One click checks GitHub and installs the newest build.");
+            d.Text(L"Version " + currentVersion + L" - Check GitHub and install the latest build.");
         }
         d.FontSize(12);
+        d.TextWrapping(mux::TextWrapping::Wrap);
         d.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
         text.Children().Append(d);
         muxc::Grid::SetColumn(text, 1);
         row.Children().Append(text);
 
         muxc::Button btn;
-        btn.Content(winrt::box_value(alreadyRunning ? L"Updating..." : L"Update Tune-ups"));
+        btn.MinWidth(116);
+        if (alreadyRunning) {
+            btn.Content(winrt::box_value(prevBtnLabel.empty() ? L"Updating..." : prevBtnLabel));
+        } else if (prevCompleted) {
+            btn.Content(winrt::box_value(prevUpToDate ? L"Up to date" : (prevOk ? L"Updated" : L"Try again")));
+        } else {
+            btn.Content(winrt::box_value(L"Update Tune-ups"));
+        }
         btn.IsEnabled(!alreadyRunning);
         btn.VerticalAlignment(mux::VerticalAlignment::Center);
-        btn.Click([btnWeak = winrt::make_weak(btn), descWeak = winrt::make_weak(d)](auto&&, auto&&) {
-            auto b = btnWeak.get();
-            auto desc = descWeak.get();
-            if (!b || !desc) return;
-            if (g_updateInFlight.exchange(true)) return;
 
-            b.IsEnabled(false);
-            b.Content(winrt::box_value(L"Checking..."));
-            desc.Text(L"Checking GitHub for a new build...");
-            auto queue = b.DispatcherQueue();
+        // Hold live view refs via thread_local shared_ptr cleared on Unloaded instead of
+        // winrt::make_weak(TextBlock), which resolved to nullptr in Dia's WinUI 3 host.
+        auto viewRefs = std::make_shared<UpdateViewRefs>();
+        viewRefs->btn = btn;
+        viewRefs->desc = d;
+        viewRefs->icon = icon;
+        viewRefs->spinner = spinner;
+        t_activeUpdateView = viewRefs;
 
-            // One click: check, report what was found, then run scripts\update.ps1.
-            // All child processes are launched hidden, so no CMD window pops up.
-            std::thread([btnWeak, descWeak, queue]() {
-                struct InFlightReset {
-                    ~InFlightReset() { g_updateInFlight.store(false); }
-                } resetGuard;
+        std::weak_ptr<UpdateViewRefs> viewWeak = viewRefs;
+        btn.Unloaded([viewWeak](auto&&, auto&&) {
+            if (auto v = viewWeak.lock()) {
+                if (t_activeUpdateView == v) {
+                    t_activeUpdateView.reset();
+                }
+                v->Clear();
+            }
+        });
+
+        btn.Click([viewWeak](auto&&, auto&&) {
+            try {
+                auto v = viewWeak.lock();
+                if (!v) v = t_activeUpdateView;
+                const bool wasInFlight = g_updateInFlight.load();
+                Log(L"updater: click fired (hasView=%d hasBtn=%d hasDesc=%d wasInFlight=%d)",
+                    v ? 1 : 0, (v && v->btn) ? 1 : 0, (v && v->desc) ? 1 : 0, wasInFlight ? 1 : 0);
+                if (!v || !v->btn) return;
+                if (g_updateInFlight.exchange(true)) return;
+
+                {
+                    std::lock_guard<std::mutex> lk(g_updateUi.mx);
+                    g_updateUi.completed = false;
+                    g_updateUi.ok = false;
+                    g_updateUi.upToDate = false;
+                    g_updateUi.btnLabel = L"Checking...";
+                    g_updateUi.headline = L"Checking GitHub for updates...";
+                }
+
+                const std::wstring rootNow = RepoRoot();
+                const bool isGitInstall = HasGitDir(rootNow);
+
+                v->btn.IsEnabled(false);
+                v->btn.Content(winrt::box_value(L"Checking..."));
+                if (v->desc) v->desc.Text(L"Checking GitHub for updates...");
+                if (v->spinner) {
+                    try {
+                        v->spinner.IsActive(true);
+                        v->spinner.Visibility(mux::Visibility::Visible);
+                        if (v->icon) v->icon.Visibility(mux::Visibility::Collapsed);
+                    } catch (...) {}
+                }
+
+                auto queue = v->btn.DispatcherQueue();
+                Log(L"updater: starting worker thread (root=%s git=%d hasQueue=%d)",
+                    rootNow.c_str(), isGitInstall ? 1 : 0, queue ? 1 : 0);
+
+                // One click: check, update the single status line live through every stage,
+                // and run scripts\update.ps1 hidden so no console window pops up.
+                std::thread([queue, rootNow, isGitInstall]() {
+                    struct InFlightReset {
+                        ~InFlightReset() { g_updateInFlight.store(false); }
+                    } resetGuard;
+                    try {
+
+                auto setStage = [queue](const std::wstring& msg, const std::wstring& btnLabel) {
+                    {
+                        std::lock_guard<std::mutex> lk(g_updateUi.mx);
+                        g_updateUi.headline = msg;
+                        if (!btnLabel.empty()) g_updateUi.btnLabel = btnLabel;
+                    }
+                    if (!queue) return;
+                    queue.TryEnqueue([msg, btnLabel]() {
+                        auto liveView = t_activeUpdateView;
+                        if (!liveView) return;
+                        if (liveView->btn && !btnLabel.empty()) liveView->btn.Content(winrt::box_value(btnLabel));
+                        if (liveView->desc) liveView->desc.Text(msg);
+                    });
+                };
 
                 RemoteVersionInfo info = CheckForUpdatesOnline();
-                if (queue) {
-                    queue.TryEnqueue([btnWeak, descWeak, info]() {
-                        auto bb = btnWeak.get();
-                        auto dd = descWeak.get();
-                        if (bb) bb.Content(winrt::box_value(L"Updating..."));
-                        if (!dd) return;
-                        if (info.success && info.isNewer) {
-                            std::wstring msg = L"New build " + info.version + L" found";
-                            if (!info.date.empty()) msg += L" (" + info.date + L")";
-                            if (!info.title.empty()) msg += L" - " + info.title;
-                            dd.Text(msg + L" - installing now...");
-                        } else if (info.success) {
-                            dd.Text(L"You're up to date - verifying the current build...");
-                        } else {
-                            dd.Text(L"Couldn't reach GitHub - trying the updater anyway...");
-                        }
-                    });
+                if (info.success && info.isNewer) {
+                    std::wstring msg = L"New build v" + info.version + L" found";
+                    if (!info.date.empty()) msg += L" (" + info.date + L")";
+                    msg += L" - preparing update...";
+                    setStage(msg, L"Preparing...");
+                } else if (info.success) {
+                    std::wstring latest = info.version.empty() ? L"latest" : (L"v" + info.version);
+                    setStage(L"GitHub latest is " + latest + L" - verifying local install...", L"Verifying...");
+                } else {
+                    setStage(L"Couldn't reach GitHub API - starting updater...", L"Starting...");
                 }
 
                 // Clear any stale status from a previous run so an early exit or crash
@@ -10187,7 +10323,7 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
 
                 // Launch scripts\update.ps1 hidden via CreateProcessW with full
                 // powershell.exe path (more reliable inside MSIX-hosted Dia).
-                std::wstring root = RepoRoot();
+                std::wstring root = rootNow;
                 std::wstring updateScript = root + L"\\scripts\\update.ps1";
                 Log(L"updater: check success=%d newer=%d ver=%s root=%s",
                     info.success ? 1 : 0, info.isNewer ? 1 : 0, info.version.c_str(), root.c_str());
@@ -10196,6 +10332,8 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
                 DWORD exitCode = 1;
                 std::wstring statusMsg;
                 if (!root.empty() && GetFileAttributesW(updateScript.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    setStage(std::wstring(L"Running updater (") + (isGitInstall ? L"git" : L"release") + L" mode)...", L"Starting...");
+
                     wchar_t sysDir[MAX_PATH]{};
                     GetSystemDirectoryW(sysDir, MAX_PATH);
                     std::wstring psExe = std::wstring(sysDir) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
@@ -10222,7 +10360,12 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
                         const ULONGLONG deadline = GetTickCount64() + 10ULL * 60ULL * 1000ULL;
                         std::wstring lastLiveStatus;
                         for (;;) {
-                            DWORD waitRes = WaitForSingleObject(pi.hProcess, 500);
+                            DWORD waitRes = WaitForSingleObject(pi.hProcess, 250);
+                            std::wstring live = ReadUpdateStatusLine();
+                            if (!live.empty() && live != lastLiveStatus) {
+                                lastLiveStatus = live;
+                                setStage(live, UpdateButtonLabelForStatus(live));
+                            }
                             if (waitRes == WAIT_OBJECT_0) {
                                 if (GetExitCodeProcess(pi.hProcess, &exitCode)) {
                                     ok = (exitCode == 0);
@@ -10239,15 +10382,6 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
                                 statusMsg = L"Update timed out (still running). Check %LOCALAPPDATA%\\DiaTweaks\\update.log.";
                                 Log(L"updater: timed out");
                                 break;
-                            }
-                            std::wstring live = ReadUpdateStatusLine();
-                            if (!live.empty() && live != lastLiveStatus) {
-                                lastLiveStatus = live;
-                                if (queue) {
-                                    queue.TryEnqueue([descWeak, live]() {
-                                        if (auto dd = descWeak.get()) dd.Text(live);
-                                    });
-                                }
                             }
                         }
                         CloseHandle(pi.hThread);
@@ -10272,20 +10406,52 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
                 }
                 Log(L"updater: result ok=%d msg=%s", ok ? 1 : 0, statusMsg.c_str());
 
+                const bool upToDate = ok && (statusMsg.find(L"Already up to date") != std::wstring::npos ||
+                                             statusMsg.find(L"already up to date") != std::wstring::npos);
+                const std::wstring finalBtn = upToDate ? L"Up to date" : (ok ? L"Updated" : L"Try again");
+                {
+                    std::lock_guard<std::mutex> lk(g_updateUi.mx);
+                    g_updateUi.completed = true;
+                    g_updateUi.ok = ok;
+                    g_updateUi.upToDate = upToDate;
+                    g_updateUi.btnLabel = finalBtn;
+                    g_updateUi.headline = statusMsg;
+                }
+
                 if (queue) {
-                    const bool upToDate = ok && (statusMsg.find(L"Already up to date") != std::wstring::npos ||
-                                                 statusMsg.find(L"already up to date") != std::wstring::npos);
-                    queue.TryEnqueue([btnWeak, descWeak, ok, upToDate, statusMsg]() {
-                        auto bb = btnWeak.get();
-                        auto dd = descWeak.get();
-                        if (bb) {
-                            bb.Content(winrt::box_value(upToDate ? L"Up to date" : (ok ? L"Updated \u2713" : L"Try again")));
-                            bb.IsEnabled(true);
+                    queue.TryEnqueue([ok, finalBtn, statusMsg]() {
+                        auto liveView = t_activeUpdateView;
+                        if (!liveView) return;
+                        if (liveView->spinner) {
+                            try {
+                                liveView->spinner.IsActive(false);
+                                liveView->spinner.Visibility(mux::Visibility::Collapsed);
+                            } catch (...) {}
                         }
-                        if (dd) dd.Text(statusMsg);
+                        if (liveView->icon) {
+                            liveView->icon.Glyph(ok ? L"\uE73E" : L"\uE783");
+                            liveView->icon.Visibility(mux::Visibility::Visible);
+                        }
+                        if (liveView->btn) {
+                            liveView->btn.Content(winrt::box_value(finalBtn));
+                            liveView->btn.IsEnabled(true);
+                        }
+                        if (liveView->desc) liveView->desc.Text(statusMsg);
                     });
                 }
+                    } catch (std::exception const& e) {
+                        Log(L"updater: worker std::exception: %S", e.what());
+                    } catch (...) {
+                        Log(L"updater: worker unknown exception");
+                    }
             }).detach();
+            } catch (winrt::hresult_error const& e) {
+                g_updateInFlight.store(false);
+                Log(L"updater: click hresult 0x%08X: %s", static_cast<unsigned>(e.code()), e.message().c_str());
+            } catch (...) {
+                g_updateInFlight.store(false);
+                Log(L"updater: click unknown exception");
+            }
         });
         muxc::Grid::SetColumn(btn, 2);
         row.Children().Append(btn);
@@ -10323,6 +10489,7 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
         muxc::TextBlock d;
         d.Text(L"View what's new in version " + currentVersion + L" and recent changes.");
         d.FontSize(12);
+        d.TextWrapping(mux::TextWrapping::Wrap);
         d.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
         text.Children().Append(d);
         muxc::Grid::SetColumn(text, 1);
@@ -10414,6 +10581,7 @@ static mux::FrameworkElement BuildDiaTuneupsSection() {
         muxc::TextBlock d;
         d.Text(L"Enjoying Dia Tune-ups? Buy me a coffee to support continued development!");
         d.FontSize(12);
+        d.TextWrapping(mux::TextWrapping::Wrap);
         d.Foreground(BrushRes(L"TextFillColorSecondaryBrush", winrt::Windows::UI::Color{255, 0xc5, 0xc5, 0xc5}));
         text.Children().Append(d);
         muxc::Grid::SetColumn(text, 1);

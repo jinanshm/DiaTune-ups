@@ -1,6 +1,16 @@
 {
   "versions": [
     {
+      "version": "1.2.3",
+      "date": "2026-12-31",
+      "title": "Dia Tune-ups v1.2.3",
+      "changes": [
+        "Fixed the in-app updater click handler where weak references to TextBlock resolved to null inside Dia's WinUI 3 host.",
+        "Updated the in-app updater UI to display live single-line stage updates with a progress spinner and phase-accurate button labels (no timestamps or emojis).",
+        "Added text wrapping to Dia Tune-ups card descriptions so subtitles no longer clip."
+      ]
+    },
+    {
       "version": "1.2.2",
       "date": "2026-12-26",
       "title": "Dia Tune-ups v1.2.2",
